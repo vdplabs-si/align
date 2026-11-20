@@ -19,6 +19,7 @@ import type { Principal } from "../../src/lib/authz/policy";
 import {
 	DoorstepService,
 	MemoryOrderRepository,
+	type OrderRepository,
 	PresenceTracker,
 } from "../../src/lib/doorstep/doorstep-service";
 import {
@@ -85,12 +86,32 @@ export const reason = (r: { ok: boolean; error?: unknown }) =>
 
 type HookType = Parameters<SandboxPaymentProvider["webhook"]>[0];
 
+/** Lets a test make the next N order writes lose their compare-and-swap. */
+export class FlakyOrders implements OrderRepository {
+	failNext = 0;
+	constructor(private readonly inner: OrderRepository) {}
+	load(orderId: string) {
+		return this.inner.load(orderId);
+	}
+	all() {
+		return this.inner.all();
+	}
+	async save(next: Order, expectedVersion: number) {
+		if (this.failNext > 0) {
+			this.failNext -= 1;
+			return false;
+		}
+		return this.inner.save(next, expectedVersion);
+	}
+}
+
 export async function world() {
 	let now = T0;
 	const clock = () => now;
 	const audit = new MemoryAuditLog();
 	const alerts = new MemoryOpsAlerts();
-	const orders = new MemoryOrderRepository();
+	const flaky = new FlakyOrders(new MemoryOrderRepository());
+	const orders = flaky;
 	const wallets = new WalletService(new MemoryWalletRepository());
 	const rail = new SandboxPayoutRail();
 	const settlements = new MemorySettlementRepository();
@@ -284,6 +305,9 @@ export async function world() {
 		wallets,
 		rail,
 		settlement,
+		settlements,
+		flaky,
+		clock,
 		doorstep,
 		deliver,
 		inTransit,

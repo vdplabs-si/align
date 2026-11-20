@@ -29,12 +29,15 @@ export interface PayoutRail {
 /** Sandbox partner: idempotent on the key, records every call, moves no real money. */
 export class SandboxPayoutRail implements PayoutRail {
 	readonly calls: { kind: "PAYOUT" | "REFUND"; req: SettlementRequest }[] = [];
+	/** Every call, including replays of a key the partner already saw. */
+	attempts = 0;
 	private readonly seen = new Map<string, string>();
 
 	private record(
 		kind: "PAYOUT" | "REFUND",
 		req: SettlementRequest,
 	): RailReceipt {
+		this.attempts += 1;
 		const prior = this.seen.get(req.idempotencyKey);
 		if (prior !== undefined) return { providerRef: prior, replayed: true };
 		const providerRef = `sbx-${kind.toLowerCase()}-${req.orderId}`;

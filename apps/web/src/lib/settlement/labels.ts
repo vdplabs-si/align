@@ -35,7 +35,7 @@ const L = (
 ): StatusLabel => ({ text, detail, tone, icon, provenance });
 
 const REVIEW =
-	"A reviewer is looking at this. Nothing is paid or refunded meanwhile.";
+	"A reviewer is looking at this. No payout or refund happens meanwhile.";
 
 export const ORDER_STATUS_LABELS: Readonly<Record<OrderStatus, StatusLabel>> = {
 	FUNDS_LOCKED: L(
@@ -173,7 +173,7 @@ export const ORDER_STATUS_LABELS: Readonly<Record<OrderStatus, StatusLabel>> = {
 	),
 	ACCEPTANCE_EVIDENCE_INVALID: L(
 		"Acceptance not valid",
-		"The acceptance could not be verified. Nothing is paid.",
+		"The acceptance could not be verified. No payout happens.",
 		"attention",
 		"alert",
 	),
