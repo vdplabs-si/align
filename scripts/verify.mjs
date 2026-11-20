@@ -396,7 +396,7 @@ if (typeof slice.minLineCoverage === "number") {
 	);
 }
 
-if (slice.e2e || slice.a11y) record("e2e / a11y", "fail", "e2e and axe support are not implemented in the judge yet");
+if (slice.e2e || slice.a11y) record("e2e / a11y", gate(false), "e2e and axe support are not implemented in the judge yet");
 
 // ---------------------------------------------------------------- verdict
 const icon = { pass: "PASS", fail: "FAIL", pending: "PEND" };
