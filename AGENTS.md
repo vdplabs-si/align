@@ -33,8 +33,13 @@ live payment, courier or model results that don't exist (PRD goal G-07).
 | `scripts/` | Repo tooling, e.g. `prd-to-md.mjs` | Node/bun, zero deps |
 | `docs/` | PRD, AUTH, wireframes | |
 
-Target platform (from the pitch deck; confirm before depending on it): Cloud Run, Cloud SQL PostgreSQL, Identity Platform,
-private versioned Cloud Storage, Pub/Sub and Cloud Tasks, Secret Manager, Cloud KMS, Cloud Armor, Model Armor,
+**Database (owner decision):** AlloyDB for PostgreSQL is the only database, for relational data and for the vector
+store (pgvector embeddings in AlloyDB). Access goes through **Prisma ORM** (8.0 release candidate, pinned exactly) with
+schema-driven migrations; don't write manual SQL scripts or raw queries. If something can't be expressed through
+Prisma, stop and ask.
+
+Target platform (from the pitch deck; confirm before depending on it): Cloud Run, AlloyDB for PostgreSQL, Identity
+Platform, private versioned Cloud Storage, Pub/Sub and Cloud Tasks, Secret Manager, Cloud KMS, Cloud Armor, Model Armor,
 Cloud Logging.
 
 ## Package managers: bun first, npm compatible

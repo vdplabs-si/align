@@ -47,6 +47,12 @@ The repo already exists: the owner's branch is **`dev`**, tracking `origin` (git
 - Each iteration whose checks pass makes **one local commit** on the slice branch: Conventional Commits naming the IDs, e.g.
   `feat(domain): fail closed on conflicting inspection outcome [AT-14, FR-17]`. Run `/verify` immediately before
   committing any code change.
+- **Judge approval:** `scripts/verify.mjs` is written by the loop, so it is untrusted until the owner reviews it and the
+  files it relies on (listed in its `PROTECTED` array), then runs `git tag judge-baseline`. Until then the slice gate fails
+  on "judge approved by owner". After that, any change to a protected file fails the judge until the owner re-reviews
+  it and moves the tag (`git tag -f judge-baseline`).
+- **Judge exit codes:** 0 = slice PASS, 3 = iteration PASS with pending items, 1 = FAIL, 2 = usage error. An iteration
+  may be committed on 0 or 3; a slice is done only on 0.
 - **Commit identity:** `git -c user.name="Pitani" -c user.email="durgaprasad.pitani@bs.nttdata.com" commit ...`
   (the owner chose this on 2026-11-20). The owner's git config is never modified.
 - **Never** push, force-push, rebase, amend signed-off commits, delete branches or touch `dev`.
@@ -71,6 +77,8 @@ CLEAN → separate cleanup pass: remove dead code and over-defensive noise, keep
 JUDGE → (a) `bun run verify --slice N`. Its exit code is final.
         (b) a fresh-context reviewer subagent sees only the diff, AGENTS.md and the contract, never the build reasoning:
             typescript-reviewer or python-reviewer, plus security-reviewer for money, auth, webhook or AI-boundary code
+        Launch reviewer subagents with `model: opus`: their definitions pin `claude-sonnet-4-6`, which this
+        environment's API gateway rejects (403, seen 2026-11-20).
 FIX   → handle every CRITICAL and HIGH finding, then JUDGE again (counts toward the 3-try cap)
 SAVE  → /verify → git commit → append a ledger row (iteration, IDs, test count, coverage, commit sha)
 ```
@@ -81,7 +89,7 @@ SAVE  → /verify → git commit → append a ledger row (iteration, IDs, test c
 | --- | --- | --- | --- |
 | 1 | Domain contract | `packages/domain`: order, wallet and inspection state machines; §7.3 guards; §7.1 ledger invariants in minor units; agreement canonical hash; 4-round negotiation with private limits; fail-closed conflicts. Pure TypeScript, `bun test`. Plus `scripts/verify.mjs` (the judge). | AT-03, 04, 06–14, 16, 17, 21 |
 | 2 | AI service | `services/ai` (FastAPI, uv): roles A1–A8 behind a model-adapter interface with a **deterministic demo model** (no keys); §5.2 envelope; validate → authorize → confidence gate (<0.60 → human) → strip unknown fields; one repair attempt; injection screening; OIDC caller check stub | AT-01, 18, FR-03, 11, 18 |
-| 3 | Marketplace journey | `apps/web` (Next.js): sandbox sign-in per role, listing studio (W04), discovery and results (W01–W02), evidence-first product page (W03), offer composer (W05), guarded negotiation (W06), agreement compiler (W07). Postgres via Drizzle on **PGlite** locally | AT-02, 03, 04, FR-01, 02, 05 |
+| 3 | Marketplace journey | `apps/web` (Next.js): sandbox sign-in per role, listing studio (W04), discovery and results (W01–W02), evidence-first product page (W03), offer composer (W05), guarded negotiation (W06), agreement compiler (W07). **AlloyDB via Prisma 8 RC** (dev cluster; owner provides connection details) | AT-02, 03, 04, FR-01, 02, 05 |
 | 4 | Wallet (sandbox) | Payment-provider interface plus a **SandboxProvider** with HMAC-signed webhooks and an inbox with deduplication; top-up stays pending until verified; atomic reservation; statement; W08, W09, M02 with SANDBOX labels | AT-05, 06, 15, FR-06, 07, 21 |
 | 5 | Courier and doorstep | Agent app (W11), inspection session with nonce, check-in ≠ acceptance, buyer doorstep W12–W14 and M01/M04, handback custody, offline and interruption fail closed | AT-08–14, FR-10, 12, 15, 17 |
 | 6 | Payout and refund | Gated release request, PAYOUT_PENDING → SELLER_PAID only on a verified webhook plus ledger match, refund flow, reconciliation, W15 | AT-07, 16, 17, 21, FR-13, 16 |
@@ -96,7 +104,9 @@ These answer the questions the loop would otherwise stop on. Change any of them 
 | --- | --- |
 | Identity (AUTH-1/2) | **Sandbox identity provider**: seeded demo users per role and a signed `__Host-` session cookie behind the same AuthZ interface as AUTH.md. An Identity Platform adapter comes later. |
 | Step-up (AUTH-4) | 300 s re-confirm (sandbox: re-enter demo PIN) before acceptance and wallet actions |
-| Database | Postgres dialect via Drizzle ORM; PGlite (embedded) for local and tests, because Docker and Postgres aren't installed |
+| Database (owner decision, 2026-11-20) | **AlloyDB for PostgreSQL only**, for relational data **and** the vector store (pgvector embeddings in AlloyDB, no separate vector DB). **Prisma ORM** with schema-driven migrations; no hand-written SQL scripts. |
+| Prisma version (owner decision) | **Prisma 8 release candidate** for its native pgvector column type. Pin one exact RC at slice 3 start and upgrade RCs only deliberately (breaking changes between RCs). If an operation (e.g. a similarity query or vector index) still can't be expressed through Prisma, stop and ask; don't fall back to raw SQL on your own. |
+| Dev and test database (owner decision) | A **cloud AlloyDB dev cluster** on GCP (no local AlloyDB: Docker isn't installed). The owner provides connection details at slice 3; they live only in an untracked `.env.local` or Secret Manager and are never committed. Tests isolate themselves with a per-run schema and clean up after. |
 | Payments | SandboxProvider only, HMAC-SHA256 webhooks, integer paise; `PAYMENTS_LIVE_ENABLED=false` |
 | Courier | Simulated courier and agent assignment; agent offline events signed with a device key (ECDSA, WebCrypto) |
 | AI models | Deterministic demo model per role, labeled "demo model" in the UI; the provider interface is ready for a real model later |

@@ -6,7 +6,7 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 
 | # | Slice | Branch | Status | Signed off |
 | --- | --- | --- | --- | --- |
-| 1 | Domain contract | `build/slice-1-domain` | in progress | |
+| 1 | Domain contract | `build/slice-1-domain` | built; awaiting owner review of the judge (`judge-baseline` tag) | |
 | 2 | AI service | `build/slice-2-ai` | not started | |
 | 3 | Marketplace journey | `build/slice-3-marketplace` | not started | |
 | 4 | Wallet (sandbox) | `build/slice-4-wallet` | not started | |
@@ -17,14 +17,17 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 
 ## Slice 1 task queue
 
-- [ ] 1.1 Workspace and judge: `packages/domain` scaffold (TypeScript strict, `bun test`), `scripts/verify.mjs` with boundary checks, `verify` root script
-- [ ] 1.2 Money and ledger: integer minor-unit `Money`; wallet mirror; reserve, payout and refund postings; §7.1 invariants [AT-06, AT-17, AT-21, FR-07]
-- [ ] 1.3 Negotiation and agreement: 4-round cap, private ceiling and floor never in the counterparty view; canonical agreement hash; approvals invalidated on change [AT-03, AT-04, FR-04, FR-05]
-- [ ] 1.4 Order state machine: §7.2 states and §7.3 guard matrix; payout only on verified acceptance [AT-07, AT-09, AT-10, FR-08]
-- [ ] 1.5 Inspection session: check-in ≠ acceptance; one outcome per session; reject and handback; fail closed [AT-08, AT-11–14, AT-16, FR-12, FR-14, FR-15, FR-17]
+- [x] 1.1 Workspace and judge: `packages/domain` scaffold (TypeScript strict, `bun test`), `scripts/verify.mjs`, `verify` root script
+- [x] 1.2 Money and ledger: integer paise; wallet mirror; reserve, payout and refund; §7.1 invariants [AT-06, AT-17, AT-21, FR-07]
+- [x] 1.3 Negotiation and agreement: 4-round cap, private limits never in the counterparty view; canonical hash [AT-03, AT-04, FR-04, FR-05]
+- [x] 1.4 Order state machine: §7.2 states and §7.3 guards; payout only on verified acceptance [AT-07, AT-09, AT-10, FR-08]
+- [x] 1.5 Inspection session: check-in ≠ acceptance; one outcome per session; handback; fail closed [AT-08, AT-11–14, AT-16, FR-12, FR-14, FR-15, FR-17]
+- [x] 1.6 Security-review fixes (8 blocking): runtime amount validation; order-minted payout/refund authorizations; provider boundary with frozen, registered events; payload-fingerprint dedupe; unknown events queued; invariants (incl. conservation) on every mutation; hardened judge
 
 ## Iteration log
 
 | Iter | Slice.task | IDs covered | Tests | Coverage | Judge | Commit |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0 | baseline | none | 0 | n/a | n/a (no code yet) | (baseline commit) |
+| 0 | baseline | none | 0 | n/a | n/a (no code yet) | f9a9bc0 |
+| 1 | 1.1–1.5 | 22/22 | 109 | 96.2% | PASS (old judge); security review: BLOCKING 2 + 6 | (folded into iteration 2) |
+| 2 | 1.6 fix attempt 1 | 22/22 | 132 | 96.8% | iteration PASS (exit 3); slice gate waits for `judge-baseline` | see git log |

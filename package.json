@@ -14,6 +14,12 @@
     "packages/*"
   ],
   "scripts": {
-    "docs:prd": "node scripts/prd-to-md.mjs"
+    "docs:prd": "node scripts/prd-to-md.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
   }
 }

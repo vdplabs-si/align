@@ -8,6 +8,10 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
+# JS/TS/JSON follow the Biome defaults in biome.json (tabs). Biome is the formatter of record.
+[*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc}]
+indent_style = tab
+
 [*.py]
 indent_size = 4
 

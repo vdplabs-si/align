@@ -42,7 +42,7 @@ Reporters are credited in the advisory unless they'd rather not be.
  Browser / agent app ──session cookie + CSRF──▶ apps/web (Cloud Run) ──OIDC (IAM invoker)──▶ services/ai (Cloud Run)
    UNTRUSTED                                     sole state writer                           stateless, no DB, no payment keys
                                                    │
-                                                   ├──▶ Cloud SQL: orders, ledger mirror, append-only audit
+                                                   ├──▶ AlloyDB (via Prisma): orders, ledger mirror, audit, embeddings
                                                    ├──▶ Cloud Storage: private, versioned evidence; short-lived signed URLs
                                                    └──▶ Payment partner (server-only keys) ◀── signed webhooks (verify first)
 ```
