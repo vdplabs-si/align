@@ -3,3 +3,6 @@
 [install]
 # Pin exact versions on `bun add` (mirrors `save-exact=true` in .npmrc).
 exact = true
+# Hoisted layout (like npm). The isolated store left package bin/ folders empty in this
+# OneDrive-synced checkout, which broke the judge's pinned tool paths (2026-11-20).
+linker = "hoisted"

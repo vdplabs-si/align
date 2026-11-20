@@ -22,6 +22,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 htmlcov/
+.coverage
+.coverage.*
 
 # --- Env & secrets: never commit real values ---
 .env
