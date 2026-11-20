@@ -17,7 +17,9 @@ export type Principal =
 			readonly stepUpFresh?: boolean;
 	  }
 	| { readonly kind: "system" }
-	| { readonly kind: "provider" };
+	| { readonly kind: "provider" }
+	/** services/ai: advisory only, so it is denied every action here (D-06). */
+	| { readonly kind: "ai_service" };
 
 export interface ResourceRefs {
 	readonly sellerId?: string;
@@ -25,6 +27,8 @@ export interface ResourceRefs {
 	readonly assignedAgentId?: string;
 	readonly walletOwnerId?: string;
 	readonly caseAssigneeId?: string;
+	/** Users the case is about; a reviewer may read only their wallets. */
+	readonly caseSubjectUserIds?: readonly string[];
 	readonly caseKind?: "dispute" | "reconciliation";
 	readonly moneyAffecting?: boolean;
 }
@@ -32,7 +36,8 @@ export interface ResourceRefs {
 export const ACTIONS = [
 	"listing.browse",
 	"ai.intent",
-	"listing.write",
+	"listing.create",
+	"listing.edit",
 	"trade.offer",
 	"trade.agreement.accept",
 	"wallet.topup",
@@ -81,15 +86,20 @@ const USER_RULES: Readonly<Record<Action, Partial<Record<Role, Rule>>>> = {
 		reviewer: () => ALLOW,
 	},
 	"ai.intent": { buyer: () => ALLOW },
-	"listing.write": {
-		seller: (p, r) => (r.sellerId === undefined ? ALLOW : own(r.sellerId, p)),
-	},
+	"listing.create": { seller: () => ALLOW },
+	"listing.edit": { seller: (p, r) => own(r.sellerId, p) },
 	"trade.offer": { buyer: party, seller: party },
 	"trade.agreement.accept": { buyer: party, seller: party },
 	"wallet.topup": { buyer: (p, r) => withStepUp(own(r.walletOwnerId, p), p) },
 	"wallet.statement": {
 		buyer: (p, r) => own(r.walletOwnerId, p),
-		reviewer: (p, r) => own(r.caseAssigneeId, p),
+		reviewer: (p, r) => {
+			const assigned = own(r.caseAssigneeId, p);
+			const subject =
+				r.walletOwnerId !== undefined &&
+				(r.caseSubjectUserIds ?? []).includes(r.walletOwnerId);
+			return assigned.allowed && !subject ? deny("not_related") : assigned;
+		},
 		payment_ops: () => ALLOW,
 	},
 	"order.place": { buyer: (p, r) => own(r.buyerId, p) },
@@ -110,11 +120,15 @@ const USER_RULES: Readonly<Record<Action, Partial<Record<Role, Rule>>>> = {
 	"provider.webhook": {},
 	"review.decision": {
 		reviewer: (p, r) => {
+			// Step-up unless the server explicitly classified the decision as not money-affecting.
 			const assigned = own(r.caseAssigneeId, p);
-			return r.moneyAffecting ? withStepUp(assigned, p) : assigned;
+			return r.moneyAffecting === false ? assigned : withStepUp(assigned, p);
 		},
-		payment_ops: (_p, r) =>
-			r.caseKind === "reconciliation" ? ALLOW : deny("not_related"),
+		payment_ops: (p, r) =>
+			withStepUp(
+				r.caseKind === "reconciliation" ? ALLOW : deny("not_related"),
+				p,
+			),
 	},
 };
 
@@ -136,6 +150,8 @@ export function authorize(
 			return SYSTEM_ACTIONS.has(action) ? ALLOW : deny("role_not_permitted");
 		case "provider":
 			return action === "provider.webhook" ? ALLOW : deny("role_not_permitted");
+		case "ai_service":
+			return deny("role_not_permitted");
 		case "user": {
 			const rule = USER_RULES[action][principal.role];
 			return rule === undefined

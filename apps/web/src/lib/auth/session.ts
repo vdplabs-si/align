@@ -2,9 +2,10 @@
  * Sandbox sessions (docs/AUTH.md "Sessions", runbook §6 AUTH-1/2).
  *
  * A session is an HMAC-SHA256-signed token in a `__Host-` cookie: Secure, HttpOnly,
- * SameSite=Lax, Path=/. Verification uses WebCrypto's constant-time `verify`. Roles come
- * from the server-side user record, never from the client. Step-up freshness is judged
- * from `authTime`; irreversible actions require it (acceptance, wallet actions).
+ * SameSite=Lax, Path=/. The signature covers a purpose label, so a key reused elsewhere
+ * cannot mint sessions. Verification uses WebCrypto's constant-time `verify`. Each session
+ * has a random id checked against a revocation store, and the role is re-read from the
+ * server-side user record on every request: a token never grants a role by itself.
  */
 import { err, ok, type Result } from "@align/domain";
 
@@ -18,6 +19,7 @@ export const ROLES = [
 export type Role = (typeof ROLES)[number];
 
 export interface Session {
+	readonly sid: string;
 	readonly userId: string;
 	readonly role: Role;
 	/** Epoch ms of the last interactive authentication (sign-in or step-up). */
@@ -25,10 +27,16 @@ export interface Session {
 	readonly expiresAt: number;
 }
 
-export type SessionError = "malformed" | "bad_signature" | "expired";
+export type SessionError =
+	| "malformed"
+	| "bad_signature"
+	| "expired"
+	| "revoked"
+	| "stale_role";
 
 export const SESSION_COOKIE = "__Host-align_session";
 export const STEP_UP_MAX_AGE_MS = 300_000;
+const PURPOSE = "align.session.v1.";
 const MIN_SECRET_LENGTH = 32;
 
 const encoder = new TextEncoder();
@@ -69,19 +77,22 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 function isSession(value: unknown): value is Session {
 	if (typeof value !== "object" || value === null) return false;
 	const v = value as {
+		sid?: unknown;
 		userId?: unknown;
 		role?: unknown;
 		authTime?: unknown;
 		expiresAt?: unknown;
 	};
 	return (
+		typeof v.sid === "string" &&
+		/^[0-9a-f]{32}$/.test(v.sid) &&
 		typeof v.userId === "string" &&
 		v.userId.length > 0 &&
 		typeof v.role === "string" &&
 		(ROLES as readonly string[]).includes(v.role) &&
 		Number.isSafeInteger(v.authTime) &&
 		Number.isSafeInteger(v.expiresAt) &&
-		Object.keys(value).length === 4
+		Object.keys(value).length === 5
 	);
 }
 
@@ -93,7 +104,7 @@ export async function sealSession(
 	const signature = await crypto.subtle.sign(
 		"HMAC",
 		await hmacKey(secret),
-		encoder.encode(payload),
+		encoder.encode(PURPOSE + payload),
 	);
 	return `${payload}.${toBase64Url(new Uint8Array(signature))}`;
 }
@@ -114,7 +125,7 @@ export async function openSession(
 		"HMAC",
 		await hmacKey(secret),
 		signature,
-		encoder.encode(payload),
+		encoder.encode(PURPOSE + payload),
 	);
 	if (!valid) return err("bad_signature");
 	const bytes = fromBase64Url(payload);
@@ -128,6 +139,38 @@ export async function openSession(
 	if (!isSession(parsed)) return err("malformed");
 	if (now >= parsed.expiresAt) return err("expired");
 	return ok(parsed);
+}
+
+/** Server-side revocation: sign-out, role change and suspension revoke a session id. */
+export interface SessionStore {
+	isRevoked(sid: string): boolean;
+	revoke(sid: string): void;
+}
+
+export class MemorySessionStore implements SessionStore {
+	private readonly revoked = new Set<string>();
+	isRevoked(sid: string): boolean {
+		return this.revoked.has(sid);
+	}
+	revoke(sid: string): void {
+		this.revoked.add(sid);
+	}
+}
+
+/** Opens a session and checks it is still live and that the user still holds the role. */
+export async function resolveSession(
+	token: string,
+	secret: string,
+	now: number,
+	store: SessionStore,
+	roleOf: (userId: string) => Role | undefined,
+): Promise<Result<Session, SessionError>> {
+	const opened = await openSession(token, secret, now);
+	if (!opened.ok) return opened;
+	if (store.isRevoked(opened.value.sid)) return err("revoked");
+	if (roleOf(opened.value.userId) !== opened.value.role)
+		return err("stale_role");
+	return opened;
 }
 
 export function sessionCookieHeader(

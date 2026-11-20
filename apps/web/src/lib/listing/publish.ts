@@ -40,7 +40,11 @@ export interface PublishedListing {
 export type PublishError =
 	| "unconfirmed_ai_field"
 	| "photo_count"
-	| "empty_field";
+	| "empty_field"
+	| "duplicate_photo"
+	| "foreign_photo";
+
+const EVIDENCE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 export const aiSuggest = <T>(value: T): DraftField<T> => ({
 	value,
@@ -63,28 +67,39 @@ async function sha256Hex(text: string): Promise<string> {
 	return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * `ownedEvidence`: evidence refs the server issued for this listing and seller, already
+ * scrubbed and scanned. A draft may only cite those (never another seller's photo).
+ */
 export async function publishListing(
 	draft: ListingDraft,
 	version: number,
+	ownedEvidence: ReadonlySet<string>,
 ): Promise<Result<PublishedListing, PublishError>> {
 	const fields = [draft.title, draft.condition, draft.accessories];
 	if (fields.some((f) => f.provenance !== "seller_declared"))
 		return err("unconfirmed_ai_field");
 	if (!draft.title.value.trim() || !draft.condition.value.trim())
 		return err("empty_field");
+	if (new Set(draft.photoRefs).size !== draft.photoRefs.length)
+		return err("duplicate_photo");
 	if (
 		draft.photoRefs.length < MIN_PHOTOS ||
 		draft.photoRefs.length > MAX_PHOTOS
 	)
 		return err("photo_count");
+	if (
+		draft.photoRefs.some((r) => !EVIDENCE_REF.test(r) || !ownedEvidence.has(r))
+	)
+		return err("foreign_photo");
 	const body = {
 		listingId: draft.listingId,
 		sellerId: draft.sellerId,
 		version,
 		title: draft.title.value.trim(),
 		condition: draft.condition.value.trim(),
-		accessories: [...draft.accessories.value],
-		photoRefs: [...draft.photoRefs],
+		accessories: Object.freeze([...draft.accessories.value]),
+		photoRefs: Object.freeze([...draft.photoRefs]),
 	};
 	return ok(
 		Object.freeze({ ...body, hash: await sha256Hex(canonicalJson(body)) }),
