@@ -1,0 +1,15 @@
+{
+	"name": "@align/domain",
+	"version": "0.1.0",
+	"private": true,
+	"description": "ALIGN domain core: state machines, transition guards and ledger invariants (PRD §7). Pure, no I/O.",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./provider-boundary": "./src/provider-boundary.ts"
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit -p tsconfig.json"
+	}
+}
