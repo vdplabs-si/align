@@ -35,10 +35,11 @@ describe("seller payout", () => {
 		);
 		expect(scan.order.status).toBe("IN_TRANSIT");
 		expect(scan.events[0]?.alert).toBe("operations");
+		expect(await w.orders.save(scan.order, o.version)).toBe(true);
 		expect(reason(await w.settlement.releasePayout(SYSTEM, ORDER))).toBe(
 			"invalid_transition",
 		);
-		expect(w.rail.calls).toHaveLength(0);
+		expect(w.rail.attempts).toBe(0);
 		expect((await w.summary()).sellerPaid).toBe(0);
 	});
 
@@ -196,11 +197,107 @@ describe("settlement conflicts fail closed", () => {
 	});
 });
 
+describe("partial failures fail closed", () => {
+	const crashAfterOrderWrite = async (
+		w: Awaited<ReturnType<typeof world>>,
+		withRecord: boolean,
+	) => {
+		const o = await w.accepted();
+		const t = must(
+			transition(
+				o,
+				{ type: "REQUEST_PAYOUT" },
+				{ actor: { role: "system", userId: "svc" }, now: w.clock() },
+			),
+		);
+		if (withRecord)
+			await w.settlements.put({
+				orderId: ORDER,
+				kind: "PAYOUT",
+				amount: o.lockedAmount,
+				idempotencyKey: "payout:o-1:crash",
+				requestedAt: w.clock(),
+			});
+		expect(await w.orders.save(t.order, o.version)).toBe(true);
+	};
+
+	test("FR-13: a crash between the order write and the ledger is held for a person, never sent", async () => {
+		const w = await world();
+		await crashAfterOrderWrite(w, true);
+		expect(reason(await w.settlement.releasePayout(SYSTEM, ORDER))).toBe(
+			"settlement_state_mismatch",
+		);
+		expect(await w.status()).toBe("RECONCILIATION_REQUIRED");
+		expect(w.rail.attempts).toBe(0);
+		expect(w.alerts.list(ORDER).map((a) => a.reason)).toContain(
+			"ledger_disagrees_with_request",
+		);
+	});
+
+	test("FR-13: a pending order with no request record is found by the sweep and held", async () => {
+		const w = await world();
+		await crashAfterOrderWrite(w, false);
+		expect(await w.settlement.sweepStale()).toEqual([ORDER]);
+		expect(await w.status()).toBe("RECONCILIATION_REQUIRED");
+		expect(w.rail.attempts).toBe(0);
+		expect(w.alerts.list(ORDER).map((a) => a.reason)).toContain(
+			"pending_without_request_record",
+		);
+	});
+
+	test("FR-13: a retry re-sends the same keyed request only while the ledger agrees", async () => {
+		const w = await world();
+		await w.accepted();
+		must(await w.settlement.releasePayout(SYSTEM, ORDER));
+		must(await w.settlement.releasePayout(SYSTEM, ORDER));
+		expect(w.rail.attempts).toBe(2);
+		expect(w.rail.calls).toHaveLength(1);
+		expect(new Set(w.rail.calls.map((c) => c.req.idempotencyKey)).size).toBe(1);
+	});
+
+	test("FR-13: a lost order write while applying a webhook is retried; repeated losses alert operations", async () => {
+		const w = await world();
+		await w.accepted();
+		must(await w.settlement.releasePayout(SYSTEM, ORDER));
+		w.flaky.failNext = 1;
+		expect(
+			must(await w.deliver("PAYOUT_CONFIRMED", ORDER, PRICE))?.status,
+		).toBe("CLOSED_ACCEPTED");
+
+		const v = await world();
+		await v.accepted();
+		must(await v.settlement.releasePayout(SYSTEM, ORDER));
+		v.flaky.failNext = 10;
+		const view = must(await v.deliver("PAYOUT_CONFIRMED", ORDER, PRICE));
+		expect(view?.status).toBe("PAYOUT_PENDING");
+		expect(view?.settlement?.confirmedAt).toBeUndefined();
+		expect(v.alerts.list(ORDER).map((a) => a.reason)).toContain(
+			"order_update_lost",
+		);
+	});
+
+	test("AT-21: a partner event for an unknown order is alerted and changes nothing", async () => {
+		const w = await world();
+		await w.accepted();
+		expect(
+			must(await w.deliver("PAYOUT_CONFIRMED", "o-404", PRICE)),
+		).toBeNull();
+		expect(w.alerts.list("o-404").map((a) => a.kind)).toEqual([
+			"unknown_reference",
+		]);
+		expect((await w.summary()).sellerPaid).toBe(0);
+	});
+});
+
 describe("honest status labels", () => {
 	test("FR-16: only partner-confirmed statuses say paid or refunded, and no label promises escrow", () => {
 		for (const status of ORDER_STATUSES) {
 			const label = ORDER_STATUS_LABELS[status];
 			const words = `${label.text} ${label.detail}`.toLowerCase();
+			if (!PARTNER_SETTLED.has(status))
+				expect(label.detail).not.toMatch(
+					/\b(is|was|been|has been) (paid|refunded)\b/i,
+				);
 			for (const banned of BANNED_MONEY_WORDS)
 				expect(words).not.toContain(banned);
 			expect(label.icon.length).toBeGreaterThan(0);
@@ -208,5 +305,8 @@ describe("honest status labels", () => {
 				expect(label.text).not.toMatch(/\bpaid\b|\brefunded\b/i);
 			else expect(label.provenance).toBe("Partner-confirmed");
 		}
+		const disclosure = Object.values(REFUND_DISCLOSURE).join(" ").toLowerCase();
+		for (const banned of BANNED_MONEY_WORDS)
+			expect(disclosure).not.toContain(banned);
 	});
 });

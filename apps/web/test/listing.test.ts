@@ -222,15 +222,12 @@ describe("FR-02 JPEG scrubbing keeps only what a decoder needs", () => {
 
 	test("FR-02: a 5 MB photo scrubs without exhausting the stack", () => {
 		const body = new Uint8Array(5 * 1024 * 1024).fill(0x55);
-		const big = bytes(
-			[0xff, 0xd8],
-			GPS_EXIF,
-			DQT,
-			SOF0,
-			SOS,
-			body,
-			[0xff, 0xd9],
-		);
+		// Same bytes as bytes(...), assembled with typed-array copies so building the input stays fast.
+		const head = bytes([0xff, 0xd8], GPS_EXIF, DQT, SOF0, SOS);
+		const big = new Uint8Array(head.length + body.length + 2);
+		big.set(head);
+		big.set(body, head.length);
+		big.set([0xff, 0xd9], head.length + body.length);
 		const out = unwrap(scrubImage(big, "jpeg"));
 		expect(out.bytes.length).toBe(big.length - GPS_EXIF.length);
 		expect(has(out.bytes.subarray(0, 200), "GPS")).toBe(false);
