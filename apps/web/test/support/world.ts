@@ -13,6 +13,7 @@ import {
 	placeOrder,
 	submitOffer,
 	transition,
+	walletSummary,
 } from "@align/domain";
 import { MemoryAuditLog } from "../../src/lib/audit/audit-log";
 import type { Principal } from "../../src/lib/authz/policy";
@@ -36,11 +37,19 @@ import {
 	MemoryWebhookInbox,
 	verifyWebhook,
 } from "../../src/lib/payments/webhook";
+import {
+	CaseService,
+	MemoryCaseRepository,
+} from "../../src/lib/review/case-service";
 import { SandboxPayoutRail } from "../../src/lib/settlement/payout-rail";
 import {
 	MemorySettlementRepository,
 	SettlementService,
 } from "../../src/lib/settlement/settlement-service";
+import {
+	RecordingOrderRepository,
+	timelineFor,
+} from "../../src/lib/timeline/timeline";
 
 export const T0 = 1_800_000_000_000;
 export const PRICE = 4_350_000;
@@ -90,7 +99,10 @@ export async function world() {
 	const clock = () => now;
 	const audit = new MemoryAuditLog();
 	const alerts = new MemoryOpsAlerts();
-	const orders = new MemoryOrderRepository();
+	const orders = new RecordingOrderRepository(
+		new MemoryOrderRepository(),
+		clock,
+	);
 	const wallets = new WalletService(new MemoryWalletRepository());
 	const rail = new SandboxPayoutRail();
 	const settlements = new MemorySettlementRepository();
@@ -104,6 +116,24 @@ export async function world() {
 		walletOf: (o) => `w-${o.buyerId}`,
 		clock,
 	});
+	const cases = new CaseService({
+		cases: new MemoryCaseRepository(),
+		orders,
+		settlement,
+		audit,
+		clock,
+	});
+	const timeline = (p: Principal) =>
+		timelineFor(p, ORDER, {
+			orders,
+			walletSummary: async (o) =>
+				walletSummary(await wallets.open(`w-${o.buyerId}`)),
+			caseAssignees: async (id) =>
+				(await cases.casesForOrder(id)).flatMap((c) =>
+					c.assigneeId ? [c.assigneeId] : [],
+				),
+			clock,
+		});
 	const presence = new PresenceTracker();
 	const device = await newDeviceKeyPair();
 	const codeHash = Array.from(
@@ -281,6 +311,10 @@ export async function world() {
 		audit,
 		alerts,
 		orders,
+		cases,
+		timeline,
+		presence,
+		inspecting,
 		wallets,
 		rail,
 		settlement,
@@ -289,6 +323,7 @@ export async function world() {
 		inTransit,
 		accepted,
 		returned,
+		clock,
 		advance: (ms: number) => {
 			now += ms;
 		},

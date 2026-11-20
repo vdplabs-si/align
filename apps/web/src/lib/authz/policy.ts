@@ -55,6 +55,10 @@ export const ACTIONS = [
 	"refund.request",
 	"provider.webhook",
 	"review.decision",
+	"order.view",
+	"case.view",
+	"case.appeal",
+	"case.assign",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -133,6 +137,30 @@ const USER_RULES: Readonly<Record<Action, Partial<Record<Role, Rule>>>> = {
 				r.caseKind === "reconciliation" ? ALLOW : deny("not_related"),
 				p,
 			),
+	},
+	"order.view": {
+		buyer: (p, r) => own(r.buyerId, p),
+		seller: (p, r) => own(r.sellerId, p),
+		agent: (p, r) => own(r.assignedAgentId, p),
+		reviewer: (p, r) => own(r.caseAssigneeId, p),
+	},
+	"case.view": {
+		buyer: party,
+		seller: party,
+		reviewer: () => ALLOW,
+		payment_ops: (_p, r) =>
+			r.caseKind === "reconciliation" ? ALLOW : deny("not_related"),
+	},
+	"case.appeal": { buyer: party, seller: party },
+	"case.assign": {
+		reviewer: (p, r) =>
+			r.caseAssigneeId === undefined ? ALLOW : own(r.caseAssigneeId, p),
+		payment_ops: (p, r) =>
+			r.caseKind !== "reconciliation"
+				? deny("not_related")
+				: r.caseAssigneeId === undefined
+					? ALLOW
+					: own(r.caseAssigneeId, p),
 	},
 };
 

@@ -92,6 +92,22 @@ const EXPECTED: Record<Action, Label[]> = {
 	"refund.request": ["system"],
 	"provider.webhook": ["provider"],
 	"review.decision": ["reviewerAssigned"],
+	"order.view": [
+		"buyerOwn",
+		"buyerNoStepUp",
+		"sellerOwn",
+		"agentAssigned",
+		"reviewerAssigned",
+	],
+	"case.view": [
+		"buyerOwn",
+		"buyerNoStepUp",
+		"sellerOwn",
+		"reviewerAssigned",
+		"reviewerOther",
+	],
+	"case.appeal": ["buyerOwn", "buyerNoStepUp", "sellerOwn"],
+	"case.assign": ["reviewerAssigned"],
 };
 
 /** With no resource at all, only actions that need no relationship may pass (deny by default). */
@@ -107,6 +123,8 @@ const EXPECTED_WITHOUT_RESOURCE: Record<Action, Label[]> = {
 	"payout.request": ["system"],
 	"refund.request": ["system"],
 	"provider.webhook": ["provider"],
+	"case.view": ["reviewerAssigned", "reviewerOther"],
+	"case.assign": ["reviewerAssigned", "reviewerOther"],
 };
 
 function mismatches(
@@ -129,7 +147,7 @@ function mismatches(
 describe("server-side authorization matrix", () => {
 	test("FR-01: every action and principal matches the AUTH.md permission matrix", () => {
 		expect(mismatches(EXPECTED, RESOURCE)).toEqual([]);
-		expect(ACTIONS.length * Object.keys(PRINCIPALS).length).toBe(21 * 15);
+		expect(ACTIONS.length * Object.keys(PRINCIPALS).length).toBe(25 * 15);
 	});
 
 	test("FR-01: with an empty resource every relationship-bound action is denied", () => {
