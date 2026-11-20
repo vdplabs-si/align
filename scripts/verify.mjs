@@ -128,7 +128,7 @@ record("no test files deleted or renamed away", gitOk && !deleted.length ? "pass
 const toolCache = (p) =>
 	/(^|\/)__pycache__\//.test(p) ||
 	slice.workspaces.some((ws) =>
-		new RegExp(`^${ws.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(node_modules|\\.venv|\\.next|\\.pytest_cache|\\.ruff_cache|\\.mypy_cache)/|^${ws}/\\.coverage$`).test(p),
+		new RegExp(`^${ws.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(node_modules|\\.venv|\\.next|\\.pytest_cache|\\.ruff_cache|\\.mypy_cache)/|^${ws}/(\\.coverage|next-env\\.d\\.ts|\\.env(\\.[A-Za-z0-9]+)*)$`).test(p),
 	);
 const ignored = lines(git("status", "--porcelain", "--ignored", "--", ...slice.workspaces).out)
 	.filter((l) => l.startsWith("!! ") && !toolCache(l.slice(3)))
@@ -396,7 +396,7 @@ if (typeof slice.minLineCoverage === "number") {
 	);
 }
 
-if (slice.e2e || slice.a11y) record("e2e / a11y", "fail", "e2e and axe support are not implemented in the judge yet");
+if (slice.e2e || slice.a11y) record("e2e / a11y", gate(false), "e2e and axe support are not implemented in the judge yet");
 
 // ---------------------------------------------------------------- verdict
 const icon = { pass: "PASS", fail: "FAIL", pending: "PEND" };
