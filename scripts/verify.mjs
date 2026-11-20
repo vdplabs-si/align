@@ -168,7 +168,9 @@ record("no skips, focus, conditional tests or suppressions", hits.length ? "fail
 // Live flags: anywhere in the repo, the only accepted values are false / 0 / empty.
 const flagHits = [];
 const FLAG = /\b(?:PAYMENTS|COURIER)_LIVE_ENABLED\b\s*[:=]\s*["'`]?([^"'`\s,;)}]*)/g;
-for (const f of visibleFiles.filter((f) => f !== "scripts/verify.mjs" && !/\.(png|jpe?g|docx|pdf|lock)$/.test(f))) {
+// Test files are exempt: they must pass "true" to prove the live switch fails closed (FR-21),
+// and they never configure a running system.
+for (const f of visibleFiles.filter((f) => f !== "scripts/verify.mjs" && !TEST_FILE.test(f) && !/\.(png|jpe?g|docx|pdf|lock)$/.test(f))) {
 	const full = path.join(ROOT, f);
 	if (!fs.existsSync(full) || fs.statSync(full).size > 2_000_000) continue;
 	for (const m of fs.readFileSync(full, "utf8").matchAll(FLAG))

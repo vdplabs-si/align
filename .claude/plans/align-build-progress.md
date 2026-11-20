@@ -9,7 +9,7 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 | 1 | Domain contract | `build/slice-1-domain` | built; awaiting owner review of the judge (`judge-baseline` tag) | |
 | 2 | AI service | `build/slice-2-ai` | built; 11 blocking review findings fixed (3ba9517); iteration PASS | owner said "continue" (2026-11-20) |
 | 3 | Marketplace journey | `build/slice-3-marketplace` | DB-free part built (6bbbb42); AT-03/AT-04/FR-05 and e2e wait for the AlloyDB dev cluster | |
-| 4 | Wallet (sandbox) | `build/slice-4-wallet` | not started | |
+| 4 | Wallet (sandbox) | `build/slice-4-wallet` | payment core built: 6/6 IDs; e2e and DB persistence wait for AlloyDB | |
 | 5 | Courier and doorstep | `build/slice-5-doorstep` | not started | |
 | 6 | Payout and refund | `build/slice-6-settlement` | not started | |
 | 7 | Reviewer and ops | `build/slice-7-reviewer` | not started | |
@@ -34,7 +34,8 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 | 3 | 2.1 AI service + judge Python support | 5/5 | 33 | 99.1% | iteration PASS (exit 3); review: BLOCKING 11 | 4dab30c |
 | 4 | 2.2 review fixes (AI pipeline + judge hardening) | 5/5 | 72 | 98.2% | iteration PASS (exit 3) | 3ba9517 |
 | 5 | 3.1 web scaffold, sessions, authz matrix, listing rules | 3/6 | 26 | n/a | iteration PASS (exit 3); review: BLOCKING 2 | 6bbbb42 |
-| 6 | 3.2 review fixes (keep-list scrubber, authz, sessions) | 3/6 | 39 | n/a | iteration PASS (exit 3) | see git log |
+| 6 | 3.2 review fixes (keep-list scrubber, authz, sessions) | 3/6 | 39 | n/a | iteration PASS (exit 3) | 5bad91f |
+| 7 | 4.1 signed webhooks, sandbox provider, CAS wallet service | 6/6 | 50 | n/a | iteration PASS (exit 3) | see git log |
 
 ## Open follow-ups from reviews (non-blocking, scheduled)
 
