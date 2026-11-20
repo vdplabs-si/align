@@ -91,8 +91,8 @@ class DemoModel:
                         "requirement_id": req_id,
                         "result": result,
                         "evidence_refs": [ref],
-                        "reason": f"{req.get('requirement')}: "
-                        f"{seen} in the doorstep photo.",
+                        # Reasons cite the requirement id, never the untrusted text.
+                        "reason": f"{req_id}: {seen} in the doorstep photo.",
                     }
                 )
             else:
@@ -101,8 +101,7 @@ class DemoModel:
                         "requirement_id": req_id,
                         "result": "unverified",
                         "evidence_refs": [],
-                        "reason": f"{req.get('requirement')}: not visible. "
-                        "Check it with the agent.",
+                        "reason": f"{req_id}: not visible. Check it with the agent.",
                     }
                 )
         confidence = evidenced / len(requirements) if requirements else 0.0
@@ -129,11 +128,11 @@ class DemoModel:
             },
         )
         findings = match_listing(intent, listing)
-        # Confidence is certainty about the findings, not how well the listing fits: the
-        # demo's rules are
-        # deterministic, so it is high when it found checkable requirements and low when
-        # it could not parse any.
-        confidence = 0.9 if findings else 0.3
+        # Confidence is certainty about the findings, not how well the listing fits. The
+        # demo's rules are deterministic: high when at least one finding rests on
+        # evidence, low when nothing could be checked.
+        evidenced = any(f.evidence_refs for f in findings)
+        confidence = 0.9 if evidenced else 0.4
         summary = (
             "Fit is shown per requirement with evidence. "
             "Anything unverified needs proof from the seller."

@@ -95,7 +95,6 @@ def test_AT_01_buyer_intent_role_end_to_end_never_claims_an_unproven_match() -> 
                 },
             },
         },
-        evidence_ids=frozenset({"ev-price", "ev-front"}),
     )
     out = run_role(req, DemoModel())
     assert out.envelope is not None

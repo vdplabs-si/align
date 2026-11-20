@@ -1,24 +1,33 @@
 """HTTP surface of the stateless AI service (FastAPI).
 
 Callers authenticate as a service: in production, a Google-signed OIDC ID token from
-the apps/web
-service account (Cloud Run IAM invoker, docs/AUTH.md). The prototype uses
-`SandboxCallerVerifier`.
-The service holds no database or payment credentials and never receives user tokens.
+the apps/web service account (Cloud Run IAM invoker, docs/AUTH.md). The prototype uses
+`SandboxCallerVerifier`. Authentication and a body-size limit run in middleware, before
+any body is parsed. The service holds no database or payment credentials, never receives
+user tokens, exposes no API docs, and never echoes request values in errors.
 """
 
 import hmac
+import json
+import logging
 import os
-from collections.abc import Mapping
-from typing import Annotated, Any, Protocol
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, Protocol
 
-from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from align_ai.envelope import OpaqueId
+from align_ai.inputs import INPUT_MODELS, UntrustedText
 from align_ai.models import DemoModel, ModelAdapter
-from align_ai.pipeline import RoleRequest, run_role
+from align_ai.pipeline import RoleRequest, audit_record, run_role
 from align_ai.roles import MODEL_ENV, Role
+
+MAX_BODY_BYTES = 256 * 1024
+MIN_TOKEN_LENGTH = 32
+audit_log = logging.getLogger("align_ai.audit")
 
 
 class AuthError(Exception):
@@ -33,13 +42,19 @@ class CallerVerifier(Protocol):
 
 
 class SandboxCallerVerifier:
-    """Prototype-only: static per-caller tokens compared in constant time. Replace with
-    OIDC verification.
+    """Prototype only: static per-caller tokens compared in constant time.
+
+    Replace with Google OIDC ID-token verification before any real deployment.
     """
 
     def __init__(
         self, tokens: Mapping[str, str], allowed_callers: frozenset[str]
     ) -> None:
+        short = [
+            name for token, name in tokens.items() if len(token) < MIN_TOKEN_LENGTH
+        ]
+        if short:
+            raise ValueError(f"sandbox caller tokens too short for: {sorted(short)}")
         self._tokens = dict(tokens)
         self._allowed = allowed_callers
 
@@ -64,22 +79,51 @@ class RoleCall(BaseModel):
 
     agreement_version: OpaqueId
     data: dict[str, Any]
-    evidence_ids: list[OpaqueId] = Field(default_factory=list, max_length=200)
-    untrusted_texts: list[str] = Field(default_factory=list, max_length=50)
+    untrusted_texts: list[UntrustedText] = Field(default_factory=list, max_length=50)
+
+
+def _bearer(header: str | None) -> str | None:
+    if not header:
+        return None
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
 def create_app(
     model: ModelAdapter, verifier: CallerVerifier, models: Mapping[Role, str | None]
 ) -> FastAPI:
-    app = FastAPI(title="ALIGN AI service", version="0.1.0")
+    app = FastAPI(
+        title="ALIGN AI service",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
-    def caller(authorization: Annotated[str | None, Header()] = None) -> str:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(401, "missing bearer token")
-        try:
-            return verifier.verify(authorization.removeprefix("Bearer "))
-        except AuthError as exc:
-            raise HTTPException(exc.status, exc.detail) from exc
+    @app.middleware("http")
+    async def guard(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if request.url.path.startswith("/v1/"):
+            length = request.headers.get("content-length")
+            if length is None or not length.isdigit():
+                return JSONResponse({"detail": "content-length required"}, 411)
+            if int(length) > MAX_BODY_BYTES:
+                return JSONResponse({"detail": "request body too large"}, 413)
+            token = _bearer(request.headers.get("authorization"))
+            if token is None:
+                return JSONResponse({"detail": "missing bearer token"}, 401)
+            try:
+                request.state.caller = verifier.verify(token)
+            except AuthError as exc:
+                return JSONResponse({"detail": exc.detail}, exc.status)
+        return await call_next(request)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Never echo submitted values (they may carry private data).
+        errors = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, 422)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -95,27 +139,32 @@ def create_app(
         return {"status": "ready"}
 
     @app.post("/v1/roles/{role}")
-    def call_role(
-        role: Role, body: RoleCall, _caller: Annotated[str, Depends(caller)]
-    ) -> dict[str, Any]:
+    def call_role(role: Role, body: RoleCall) -> dict[str, Any]:
         if not models.get(role):
             raise HTTPException(503, f"no model configured for {role.value}")
-        outcome = run_role(
-            RoleRequest(
-                role=role,
-                agreement_version=body.agreement_version,
-                data=body.data,
-                evidence_ids=frozenset(body.evidence_ids),
-                untrusted_texts=tuple(body.untrusted_texts),
-            ),
-            model,
+        try:
+            INPUT_MODELS[role].model_validate(body.data)
+        except ValidationError as exc:
+            errors = [
+                {"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()
+            ]
+            raise HTTPException(422, errors) from None
+        request = RoleRequest(
+            role=role,
+            agreement_version=body.agreement_version,
+            data=body.data,
+            untrusted_texts=tuple(body.untrusted_texts),
         )
+        outcome = run_role(request, model)
+        audit_log.info(json.dumps(audit_record(request, outcome)))
         return {
             "status": outcome.status,
             "reasons": list(outcome.reasons),
             "envelope": outcome.envelope.model_dump() if outcome.envelope else None,
             "model_id": outcome.model_id,
             "prompt_version": outcome.prompt_version,
+            "injection_flags": list(outcome.injection_flags),
+            "stripped_output_fields": list(outcome.stripped_output_fields),
         }
 
     return app
@@ -125,7 +174,6 @@ def build_from_env(env: Mapping[str, str] | None = None) -> FastAPI:
     """Process wiring: `uvicorn --factory align_ai.app:build_from_env`."""
     source = os.environ if env is None else env
     token = source.get("AI_SANDBOX_CALLER_TOKEN", "")
-    verifier = SandboxCallerVerifier(
-        {token: "apps-web"} if token else {}, frozenset({"apps-web"})
-    )
+    tokens = {token: "apps-web"} if len(token) >= MIN_TOKEN_LENGTH else {}
+    verifier = SandboxCallerVerifier(tokens, frozenset({"apps-web"}))
     return create_app(DemoModel(), verifier, configured_models(source))

@@ -7,8 +7,8 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 | # | Slice | Branch | Status | Signed off |
 | --- | --- | --- | --- | --- |
 | 1 | Domain contract | `build/slice-1-domain` | built; awaiting owner review of the judge (`judge-baseline` tag) | |
-| 2 | AI service | `build/slice-2-ai` | not started | |
-| 3 | Marketplace journey | `build/slice-3-marketplace` | not started | |
+| 2 | AI service | `build/slice-2-ai` | built (4dab30c); iteration PASS; independent review running | |
+| 3 | Marketplace journey | `build/slice-3-marketplace` | blocked: needs AlloyDB dev cluster connection from the owner | |
 | 4 | Wallet (sandbox) | `build/slice-4-wallet` | not started | |
 | 5 | Courier and doorstep | `build/slice-5-doorstep` | not started | |
 | 6 | Payout and refund | `build/slice-6-settlement` | not started | |
@@ -30,4 +30,5 @@ The loop appends iteration rows. **Only the human owner fills in the "Signed off
 | --- | --- | --- | --- | --- | --- | --- |
 | 0 | baseline | none | 0 | n/a | n/a (no code yet) | f9a9bc0 |
 | 1 | 1.1–1.5 | 22/22 | 109 | 96.2% | PASS (old judge); security review: BLOCKING 2 + 6 | (folded into iteration 2) |
-| 2 | 1.6 fix attempt 1 | 22/22 | 132 | 96.8% | iteration PASS (exit 3); slice gate waits for `judge-baseline` | see git log |
+| 2 | 1.6 fix attempt 1 | 22/22 | 132 | 96.8% | iteration PASS (exit 3); slice gate waits for `judge-baseline` | 1d9591f |
+| 3 | 2.1 AI service + judge Python support | 5/5 | 33 | 99.1% | iteration PASS (exit 3); review pending | 4dab30c |

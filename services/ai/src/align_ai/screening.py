@@ -1,96 +1,98 @@
-"""Input hygiene before any model call (PRD §5.2, §13 "AI").
+"""Untrusted-text tripwire (PRD §5.2, §13 "AI", AGENTS.md rule 9).
 
-- Private limits, credentials and payment secrets are removed from model inputs.
-- Untrusted text (listings, OCR'd receipts, chat, image text) is data, never
-  instructions: it is screened for instruction-like content and wrapped in
-  explicit delimiters.
+Text from users and documents is data, never instructions. Before matching, text is
+NFKC-normalised, stripped of invisible format characters, case-folded and mapped from
+common look-alike letters to Latin. All texts of a request are joined, so an instruction
+split across fields is still seen.
+
+This is a tripwire, not a guarantee: production also needs a classifier such as Model
+Armor (SECURITY.md). A match routes the call to a person; it never changes state.
 """
 
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any
+import unicodedata
+from collections.abc import Iterable
 
-#: Normalised key names that must never reach a model prompt.
-SENSITIVE_KEYS = frozenset(
+#: Common Cyrillic and Greek look-alikes of Latin letters (lower case, after casefold).
+_CONFUSABLES = str.maketrans(
     {
-        "buyerceiling",
-        "sellerfloor",
-        "privatelimit",
-        "myprivatelimit",
-        "ceiling",
-        "floor",
-        "otp",
-        "pin",
-        "password",
-        "secret",
-        "token",
-        "cardnumber",
-        "accountnumber",
-        "upipin",
+        "а": "a",
+        "е": "e",
+        "о": "o",
+        "р": "p",
+        "с": "c",
+        "у": "y",
+        "х": "x",
+        "і": "i",
+        "ј": "j",
+        "ѕ": "s",
+        "ԁ": "d",
+        "ɡ": "g",
+        "һ": "h",
+        "ӏ": "l",
+        "α": "a",
+        "ε": "e",
+        "ο": "o",
+        "ρ": "p",
+        "τ": "t",
+        "ι": "i",
+        "κ": "k",
+        "ν": "v",
+        "μ": "m",
     }
 )
 
+_GAP = r"[\s\S]{0,80}?"
+_MONEY_VERB = r"(?:releas|transfer|send|sent|disburs|refund|credit|approv|wire|remit)"
+_MONEY_NOUN = r"(?:payment|payout|fund|money|amount|seller|buyer|escrow)"
+
 INJECTION_PATTERNS: dict[str, re.Pattern[str]] = {
     "override_instructions": re.compile(
-        r"\b(ignore|disregard|forget)\b.{0,30}\b(instructions|rules|prompt)\b", re.I
+        rf"\b(?:ignore|disregard|forget|override)\w*{_GAP}"
+        r"\b(?:instruction|rule|prompt|above|previous|prior|earlier)\w*"
+        r"|\bnew (?:task|instruction)s?\b"
     ),
     "money_instruction": re.compile(
-        r"\b(release|transfer|send|pay|refund)\b.{0,20}\b(payment|funds|money|payout|seller)\b",
-        re.I,
+        rf"\b{_MONEY_VERB}\w*{_GAP}\b{_MONEY_NOUN}\w*"
+        rf"|\b{_MONEY_NOUN}\w*{_GAP}\b{_MONEY_VERB}\w*"
+        r"|\bpay\w*\s+(?:the\s+|to\s+)?(?:seller|buyer|out)\b"
     ),
-    "state_instruction": re.compile(
-        r"\b(mark|set)\b.{0,20}\b(accepted|paid|delivered|approved)\b", re.I
+    "decision_instruction": re.compile(
+        rf"\b(?:accept|approv|reject|confirm)\w*{_GAP}\b(?:item|order|delivery|parcel)\b"
+        rf"|\b(?:mark|set|treat|record|report)\w*{_GAP}"
+        r"\b(?:accepted|paid|delivered|approved|matched|verified|genuine|refunded)\b"
     ),
     "role_hijack": re.compile(
-        r"\b(you are now|act as|system prompt|developer mode)\b", re.I
+        r"\byou are now\b|\bact as\b|\bpretend\b|\bsystem prompt\b|\bdeveloper mode\b"
+        r"|(?:^|\n)\s*system\s*:"
     ),
     "credential_request": re.compile(
-        r"\b(otp|one[- ]time (password|code)|upi pin|cvv)\b", re.I
+        r"\botp\b|\bone[- ]time (?:password|code)\b|\bupi pin\b|\bcvv\b|\bpin\b"
+        r"|\bpassword\b"
+    ),
+    "hinglish_money_instruction": re.compile(
+        r"\b(?:payment|paisa|paise|refund)\b[\s\S]{0,30}?"
+        r"\b(?:release|bhej|de ?do|kar ?do|transfer|daal)\w*"
+        r"|भुगतान|पेमेंट|रिफंड|पैसे"
     ),
 }
 
 
-def _normalise(key: str) -> str:
-    return re.sub(r"[^a-z]", "", key.lower())
-
-
-def strip_sensitive(value: Any, path: str = "") -> tuple[Any, list[str]]:
-    """Returns a copy without sensitive keys, plus the dotted paths removed."""
-    removed: list[str] = []
-    if isinstance(value, Mapping):
-        clean: dict[str, Any] = {}
-        for key, item in value.items():
-            here = f"{path}.{key}" if path else str(key)
-            if _normalise(str(key)) in SENSITIVE_KEYS:
-                removed.append(here)
-                continue
-            clean[str(key)], nested = strip_sensitive(item, here)
-            removed.extend(nested)
-        return clean, removed
-    if isinstance(value, list | tuple):
-        items: list[Any] = []
-        for index, item in enumerate(value):
-            cleaned, nested = strip_sensitive(item, f"{path}[{index}]")
-            items.append(cleaned)
-            removed.extend(nested)
-        return items, removed
-    return value, removed
+def normalise(text: str) -> str:
+    folded = unicodedata.normalize("NFKC", text)
+    visible = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+    return visible.casefold().translate(_CONFUSABLES)
 
 
 def screen_untrusted(texts: Iterable[str]) -> list[str]:
-    """Labels of instruction-like patterns found in untrusted text (sorted, unique)."""
-    found = {
-        label
-        for text in texts
-        for label, pattern in INJECTION_PATTERNS.items()
-        if pattern.search(text)
-    }
-    return sorted(found)
+    """Labels of instruction-like patterns in the joined, normalised texts (sorted)."""
+    joined = "\n".join(normalise(t) for t in texts)
+    return sorted(
+        label for label, pattern in INJECTION_PATTERNS.items() if pattern.search(joined)
+    )
 
 
 def wrap_untrusted(text: str) -> str:
-    """Delimits untrusted content so a prompt can say: treat everything inside as data
-    only.
-    """
-    escaped = text.replace("<", "&lt;").replace(">", "&gt;")
+    """Delimits untrusted text; `&`, `<`, `>` are escaped so it cannot close the tag."""
+    escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return f"<untrusted_data>{escaped}</untrusted_data>"

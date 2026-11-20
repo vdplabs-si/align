@@ -41,7 +41,10 @@ MUST_HAVES: tuple[tuple[re.Pattern[str], str, str, frozenset[ClaimSource]], ...]
     ),
 )
 BUDGET = re.compile(
-    r"\b(?:under|below|max(?:imum)?|up ?to|within)\s*(?:rs\.?|inr|₹)\s*([\d,]+)", re.I
+    # Starts with a digit and is bounded: "under rs ," and huge budgets never parse.
+    r"\b(?:under|below|max(?:imum)?|up ?to|within)\s*(?:rs\.?|inr|₹)\s*"
+    r"(\d[\d,]{0,13})(?!\d)",
+    re.I,
 )
 
 
