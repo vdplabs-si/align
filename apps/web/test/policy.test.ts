@@ -75,7 +75,9 @@ const EXPECTED: Record<Action, Label[]> = {
 	"ai.intent": BUYERS,
 	"listing.create": SELLERS,
 	"listing.edit": ["sellerOwn"],
+	"trade.view": ["buyerOwn", "buyerNoStepUp", "sellerOwn"],
 	"trade.offer": ["buyerOwn", "buyerNoStepUp", "sellerOwn"],
+	"trade.agreement.propose": ["buyerOwn", "buyerNoStepUp", "sellerOwn"],
 	"trade.agreement.accept": ["buyerOwn", "buyerNoStepUp", "sellerOwn"],
 	"wallet.topup": ["walletOwner"],
 	"wallet.statement": ["walletOwner", "reviewerAssigned", "paymentOps"],
@@ -127,7 +129,7 @@ function mismatches(
 describe("server-side authorization matrix", () => {
 	test("FR-01: every action and principal matches the AUTH.md permission matrix", () => {
 		expect(mismatches(EXPECTED, RESOURCE)).toEqual([]);
-		expect(ACTIONS.length * Object.keys(PRINCIPALS).length).toBe(19 * 15);
+		expect(ACTIONS.length * Object.keys(PRINCIPALS).length).toBe(21 * 15);
 	});
 
 	test("FR-01: with an empty resource every relationship-bound action is denied", () => {
