@@ -13,8 +13,12 @@ import {
 	ok,
 	openWallet,
 	type Paise,
+	type PayoutAuthorization,
 	type ProviderEvent,
+	type RefundAuthorization,
 	type Result,
+	requestPayout,
+	requestRefund,
 	requestTopup,
 	reserve,
 	type Verified,
@@ -89,5 +93,14 @@ export class WalletService {
 			const out = applyProviderEvent(w, event);
 			return out.ok ? ok(out.value.wallet) : out;
 		});
+	}
+
+	/** Locked funds move only with the authorization minted by the order state machine. */
+	requestPayout(walletId: string, auth: PayoutAuthorization) {
+		return this.mutate(walletId, (w) => requestPayout(w, auth));
+	}
+
+	requestRefund(walletId: string, auth: RefundAuthorization) {
+		return this.mutate(walletId, (w) => requestRefund(w, auth));
 	}
 }
