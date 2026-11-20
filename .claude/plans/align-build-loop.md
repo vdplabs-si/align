@@ -77,6 +77,8 @@ CLEAN → separate cleanup pass: remove dead code and over-defensive noise, keep
 JUDGE → (a) `bun run verify --slice N`. Its exit code is final.
         (b) a fresh-context reviewer subagent sees only the diff, AGENTS.md and the contract, never the build reasoning:
             typescript-reviewer or python-reviewer, plus security-reviewer for money, auth, webhook or AI-boundary code
+        Installs: in this OneDrive checkout bun's hardlink backend silently drops files (package bin/
+        folders came out empty). Use `bun install --backend=copyfile` if tool paths go missing.
         Launch reviewer subagents with `model: opus`: their definitions pin `claude-sonnet-4-6`, which this
         environment's API gateway rejects (403, seen 2026-11-20).
 FIX   → handle every CRITICAL and HIGH finding, then JUDGE again (counts toward the 3-try cap)

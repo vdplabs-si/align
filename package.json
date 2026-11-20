@@ -15,7 +15,8 @@
   ],
   "scripts": {
     "docs:prd": "node scripts/prd-to-md.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "demo": "cd apps/web && bun src/demo/trade-walkthrough.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

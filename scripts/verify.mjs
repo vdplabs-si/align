@@ -12,6 +12,7 @@
 //  - Tools run from node_modules with fixed flags; workspace scripts and workspace bunfig.toml are not trusted.
 //  - Requirement IDs count only from executed, passing tests with assertions, in non-ignored files.
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,7 @@ const OUT_DIR = path.join(os.tmpdir(), "align-verify");
 /** Files the judge's verdict depends on. Changes need the owner to review and move `judge-baseline`. */
 const PROTECTED = [
 	"scripts/verify.mjs",
+	"scripts/judge_pytest_plugin.py",
 	CONTRACT,
 	"biome.json",
 	"tsconfig.base.json",
@@ -46,11 +48,23 @@ if (!Number.isInteger(sliceId)) {
 	process.exit(2);
 }
 
+// Tools get a minimal environment: variables such as PYTEST_ADDOPTS, COVERAGE_RCFILE,
+// UV_PROJECT_ENVIRONMENT or VIRTUAL_ENV from the caller must not influence the verdict.
+const ENV_ALLOW = new Set(
+	[
+		"PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "HOME",
+		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "COMSPEC",
+		"PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "LANG", "UV_CACHE_DIR",
+		"BUN_INSTALL", "XDG_CACHE_HOME",
+	].map((k) => k.toUpperCase()),
+);
+const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => ENV_ALLOW.has(k.toUpperCase())));
+
 function run(cmd, args, cwd = ROOT, env = {}) {
 	const r = spawnSync(cmd, args, {
 		cwd,
 		encoding: "utf8",
-		env: { ...process.env, ...env, FORCE_COLOR: "0", NO_COLOR: "1" },
+		env: { ...BASE_ENV, ...env, FORCE_COLOR: "0", NO_COLOR: "1" },
 		maxBuffer: 64 * 1024 * 1024,
 	});
 	return { code: r.error ? 127 : (r.status ?? 1), out: r.error ? String(r.error) : `${r.stdout ?? ""}${r.stderr ?? ""}` };
@@ -109,8 +123,15 @@ const deleted = [...lines(deletedCommitted.out), ...lines(deletedWorking.out)].f
 const gitOk = deletedCommitted.code === 0 && deletedWorking.code === 0;
 record("no test files deleted or renamed away", gitOk && !deleted.length ? "pass" : "fail", gitOk ? deleted.join(", ") : "git query failed");
 
+// Tool caches are allowed only at a workspace root (bytecode caches anywhere); everything else
+// that git ignores inside a workspace would run or be imported without being scanned.
+const toolCache = (p) =>
+	/(^|\/)__pycache__\//.test(p) ||
+	slice.workspaces.some((ws) =>
+		new RegExp(`^${ws.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(node_modules|\\.venv|\\.next|\\.pytest_cache|\\.ruff_cache|\\.mypy_cache)/|^${ws}/(\\.coverage|next-env\\.d\\.ts|\\.env(\\.[A-Za-z0-9]+)*)$`).test(p),
+	);
 const ignored = lines(git("status", "--porcelain", "--ignored", "--", ...slice.workspaces).out)
-	.filter((l) => l.startsWith("!! ") && !/(^|\/)node_modules\//.test(l.slice(3)))
+	.filter((l) => l.startsWith("!! ") && !toolCache(l.slice(3)))
 	.map((l) => l.slice(3));
 record("no gitignored files inside workspaces (they would run unseen)", ignored.length ? "fail" : "pass", ignored.join("\n"));
 
@@ -126,7 +147,13 @@ const FORBIDDEN = [
 	["skipped test (x-prefix)", /\bx(?:it|test|describe)\s*\(/],
 	["test modifier taken by destructuring or computed access", /\{[^}]*\b(?:skip|only|todo|skipIf|todoIf)\b[^}]*\}\s*=\s*(?:test|it|describe)\b|\b(?:test|it|describe)\s*\[/],
 	["skipped pytest", /@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\s*\(/],
-	["type/lint suppression", /@ts-(?:ignore|expect-error|nocheck)\b|eslint-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa\b/],
+	["type/lint suppression", /@ts-(?:ignore|expect-error|nocheck)\b|eslint-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa\b/i],
+	["coverage exclusion pragma", /pragma:\s*no\s*cover|istanbul\s+ignore|[cv]8\s+ignore/i],
+	["python lint/type/format directive", /#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:|\bno_type_check\b|#\s*fmt\s*:\s*(?:off|skip)|isort\s*:\s*skip/i],
+	[
+		"pytest hook, plugin or report manipulation",
+		/\bpytest_plugins\b|\bhookimpl\b|^\s*def\s+pytest_|\bcollect_ignore|\brecord_property\b|\brecord_xml_attribute\b|\buser_properties\b|judge_pytest_plugin|ALIGN_JUDGE|\batexit\b|\bsys\.modules\b/i,
+	],
 ];
 const hits = [];
 for (const f of visibleFiles.filter((f) => inWorkspace(f) && SOURCE_EXT.test(f))) {
@@ -141,7 +168,9 @@ record("no skips, focus, conditional tests or suppressions", hits.length ? "fail
 // Live flags: anywhere in the repo, the only accepted values are false / 0 / empty.
 const flagHits = [];
 const FLAG = /\b(?:PAYMENTS|COURIER)_LIVE_ENABLED\b\s*[:=]\s*["'`]?([^"'`\s,;)}]*)/g;
-for (const f of visibleFiles.filter((f) => f !== "scripts/verify.mjs" && !/\.(png|jpe?g|docx|pdf|lock)$/.test(f))) {
+// Test files are exempt: they must pass "true" to prove the live switch fails closed (FR-21),
+// and they never configure a running system.
+for (const f of visibleFiles.filter((f) => f !== "scripts/verify.mjs" && !TEST_FILE.test(f) && !/\.(png|jpe?g|docx|pdf|lock)$/.test(f))) {
 	const full = path.join(ROOT, f);
 	if (!fs.existsSync(full) || fs.statSync(full).size > 2_000_000) continue;
 	for (const m of fs.readFileSync(full, "utf8").matchAll(FLAG))
@@ -193,10 +222,83 @@ function checkTsWorkspace(ws) {
 	testOutputs.push({ ws, junit, lcov: path.join(outDir, "lcov.info") });
 }
 
+/**
+ * Python workspace (uv). Judge-owned everything: a fresh virtualenv (not the workspace .venv), explicit
+ * file lists, ruff/mypy without project config, pytest with plugin autoload off, no conftest, a
+ * judge-owned ini and coverage rc, and assertion counts from a signed side file.
+ */
+const RUFF_RULES = "E,F,W,I,B,UP,S,PT";
+const RUFF_TEST_IGNORES = ["S101", "S105", "S106"].flatMap((code) => ["--per-file-ignores", `tests/*:${code}`]);
+const PY_CONFIG_FILES = /(^|\/)(pytest\.ini|tox\.ini|setup\.cfg|\.coveragerc|conftest\.py)$|\.pyi$/;
+const PY_PROJECT_MARKERS = /\[tool\.(pytest|coverage|uv\.sources)|pytest11/;
+/** ws -> { definedTests: Set<"file::name">, assertCounts: Map<nodeid, n> | null } */
+const pythonRuns = new Map();
+function checkPyWorkspace(ws) {
+	const dir = path.join(ROOT, ws);
+	if (!fs.existsSync(path.join(dir, "uv.lock"))) return record(`${ws}: uv.lock`, "fail", "missing lockfile");
+	const files = visibleFiles.filter((f) => f.startsWith(`${ws}/`));
+	const configHits = files.filter((f) => PY_CONFIG_FILES.test(f));
+	if (PY_PROJECT_MARKERS.test(fs.readFileSync(path.join(dir, "pyproject.toml"), "utf8"))) configHits.push(`${ws}/pyproject.toml [tool.*] test/coverage/sources config`);
+	record(`${ws}: no project test, coverage or stub config (judge-owned)`, configHits.length ? "fail" : "pass", configHits.join("\n"));
+
+	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "align-py-"));
+	const env = { UV_PROJECT_ENVIRONMENT: path.join(scratch, "venv"), CI: "true" };
+	const sync = run("uv", ["sync", "--frozen"], dir, env);
+	if (sync.code !== 0) return record(`${ws}: fresh environment (uv sync --frozen)`, "fail", tail(sync.out));
+	const uv = (args, extra = {}) => run("uv", ["run", "--frozen", "--no-sync", ...args], dir, { ...env, ...extra });
+	const pyFiles = files.filter((f) => /\.py$/.test(f)).map((f) => path.relative(dir, path.join(ROOT, f)));
+
+	const lint = uv(["ruff", "check", "--isolated", "--select", RUFF_RULES, ...RUFF_TEST_IGNORES, ...pyFiles]);
+	const fmt = uv(["ruff", "format", "--check", "--isolated", ...pyFiles]);
+	record(`${ws}: lint + format (ruff, isolated, every file)`, lint.code === 0 && fmt.code === 0 ? "pass" : "fail", tail(`${lint.code ? lint.out : ""}${fmt.code ? fmt.out : ""}`, 25));
+	const types = uv(["mypy", "--strict", "--config-file", "", ...pyFiles], { MYPYPATH: path.join(dir, "src") });
+	record(`${ws}: typecheck (mypy --strict, no config, every file)`, types.code === 0 ? "pass" : "fail", types.code === 0 ? "" : tail(types.out));
+
+	const outDir = path.join(OUT_DIR, ws.replace(/[\\/]/g, "_"));
+	fs.rmSync(outDir, { recursive: true, force: true });
+	fs.mkdirSync(outDir, { recursive: true });
+	const junit = path.join(outDir, "junit.xml");
+	const lcov = path.join(outDir, "lcov.info");
+	const ini = path.join(scratch, "pytest.ini");
+	fs.writeFileSync(ini, "[pytest]\naddopts =\npython_files = test_*.py\npython_functions = test_*\npython_classes = Test*\njunit_family = xunit1\nenable_assertion_pass_hook = true\n");
+	const rc = path.join(scratch, "coveragerc");
+	fs.writeFileSync(rc, "[run]\nbranch = false\n[report]\n");
+	const counts = path.join(scratch, "assertions.json");
+	const key = crypto.randomBytes(32).toString("hex");
+	const tests = uv(
+		["pytest", "-c", ini, "--rootdir", dir, "--noconftest", "-p", "pytest_cov.plugin", "-p", "judge_pytest_plugin",
+			`--junitxml=${junit}`, "--cov=src", `--cov-config=${rc}`, `--cov-report=lcov:${lcov}`, "-q", "tests"],
+		{
+			PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1",
+			COVERAGE_RCFILE: rc,
+			PYTHONPATH: path.join(ROOT, "scripts"),
+			PYTHONPYCACHEPREFIX: path.join(scratch, "pyc"),
+			ALIGN_JUDGE_KEY: key,
+			ALIGN_JUDGE_OUT: counts,
+		},
+	);
+	record(`${ws}: tests`, tests.code === 0 ? "pass" : "fail", tests.code === 0 ? "" : tail(tests.out, 30));
+
+	let assertCounts = null;
+	if (fs.existsSync(counts)) {
+		const signed = JSON.parse(fs.readFileSync(counts, "utf8"));
+		const expected = crypto.createHmac("sha256", key).update(signed.counts).digest("hex");
+		if (signed.sig === expected) assertCounts = new Map(Object.entries(JSON.parse(signed.counts)));
+	}
+	record(`${ws}: signed assertion counts`, assertCounts ? "pass" : "fail", assertCounts ? "" : "missing or bad signature");
+	const definedTests = new Set();
+	for (const f of files.filter((f) => /^.*\/tests\/(.*\/)?test_[^/]+\.py$/.test(f))) {
+		const rel = posix(path.relative(dir, path.join(ROOT, f)));
+		for (const m of fs.readFileSync(path.join(ROOT, f), "utf8").matchAll(/^(?:async\s+)?def (test_\w+)/gm)) definedTests.add(`${rel}::${m[1]}`);
+	}
+	pythonRuns.set(ws, { definedTests, assertCounts });
+	testOutputs.push({ ws, junit, lcov });
+}
+
 for (const ws of slice.workspaces) {
 	const dir = path.join(ROOT, ws);
 	if (!fs.existsSync(dir)) record(`${ws}: exists`, "fail", "workspace directory missing");
-	else if (fs.existsSync(path.join(dir, "pyproject.toml"))) record(`${ws}: python checks`, "fail", "python workspace support is not implemented in the judge yet");
+	else if (fs.existsSync(path.join(dir, "pyproject.toml"))) checkPyWorkspace(ws);
 	else if (!fs.existsSync(path.join(dir, "tsconfig.json"))) record(`${ws}: tsconfig.json`, "fail", "missing");
 	else checkTsWorkspace(ws);
 }
@@ -217,27 +319,40 @@ function parseJunit(file) {
 		const attr = (a) => decode((m[1].match(new RegExp(`\\b${a}="([^"]*)"`)) || [])[1] ?? "");
 		const body = m[3] ?? "";
 		const status = /<(failure|error)\b/.test(body) ? "failed" : /<skipped\b/.test(body) ? "skipped" : "passed";
-		cases.push({ name: attr("name"), file: posix(attr("file")), assertions: Number(attr("assertions") || 0), status });
+		const hasAssertionData = /\bassertions="/.test(m[1]) || /<property name="assertions"/.test(body);
+		cases.push({ name: attr("name"), file: posix(attr("file")), assertions: Number(attr("assertions") || 0), hasAssertionData, status });
 	}
 	return { cases, suiteProblems: [...new Set(suiteProblems)] };
 }
 
 const inScope = testOutputs.filter((o) => slice.testPaths.some((p) => o.ws === p || o.ws.startsWith(`${p}/`)));
-const parsed = inScope.map((o) => ({ ws: o.ws, ...parseJunit(o.junit) }));
+const parsed = inScope.map((o) => {
+	const junit = parseJunit(o.junit);
+	const py = pythonRuns.get(o.ws);
+	if (!py) return { ws: o.ws, ...junit, problems: [] };
+	// pytest: counts come only from the signed side file; assertion data inside JUnit is forged by definition.
+	const problems = junit.cases.filter((c) => c.hasAssertionData).map((c) => `forged assertion data: ${c.name}`);
+	const collected = new Set(junit.cases.map((c) => `${c.file}::${c.name.replace(/\[.*$/, "")}`));
+	for (const t of py.definedTests) if (!collected.has(t)) problems.push(`defined but not collected: ${t}`);
+	const cases = junit.cases.map((c) => ({ ...c, assertions: Number(py.assertCounts?.get(`${c.file}::${c.name}`) ?? 0) }));
+	return { ws: o.ws, cases, suiteProblems: junit.suiteProblems, problems };
+});
 const cases = parsed.flatMap((p) => p.cases.map((c) => ({ ...c, file: `${p.ws}/${c.file}` })));
-const suiteProblems = parsed.flatMap((p) => p.suiteProblems.map((s) => `${p.ws}: ${s}`));
+const suiteProblems = parsed.flatMap((p) => [...p.suiteProblems, ...p.problems].map((s) => `${p.ws}: ${s}`));
 const visible = new Set(visibleFiles);
 const counted = cases.filter((c) => c.status === "passed" && c.assertions > 0 && visible.has(c.file));
 const noAssert = cases.filter((c) => c.status === "passed" && c.assertions === 0).map((c) => c.name);
 record(
-	"test inventory: none skipped, none without assertions",
+	"test inventory: all collected, none skipped or forged, none without assertions",
 	cases.length > 0 && !suiteProblems.length && !noAssert.length ? "pass" : "fail",
-	[`${cases.length} tests, ${counted.length} counted`, ...suiteProblems, ...noAssert.map((n) => `no assertions: ${n}`)].join("\n"),
+	[`${cases.length} tests, ${counted.length} counted`, ...suiteProblems.slice(0, 20), ...noAssert.map((n) => `no assertions: ${n}`)].join("\n"),
 );
-const ID = /\b(?:AT|FR|D|G)-\d{2}\b/g;
-const overTagged = counted.filter((c) => (c.name.match(ID) ?? []).length > MAX_IDS_PER_TEST).map((c) => c.name);
+// IDs are written "AT-01" in TypeScript titles and "AT_01" in Python test function names.
+const idPattern = (id) => new RegExp(`(?<![A-Za-z0-9])${id.replace("-", "[-_]")}(?![0-9])`);
+const ANY_ID = /(?<![A-Za-z0-9])(?:AT|FR|D|G)[-_]\d{2}(?![0-9])/g;
+const overTagged = counted.filter((c) => (c.name.match(ANY_ID) ?? []).length > MAX_IDS_PER_TEST).map((c) => c.name);
 record(`at most ${MAX_IDS_PER_TEST} requirement IDs per test title`, overTagged.length ? "fail" : "pass", overTagged.join("\n"));
-const missing = slice.require.filter((id) => !counted.some((c) => new RegExp(`\\b${id}\\b`).test(c.name)));
+const missing = slice.require.filter((id) => !counted.some((c) => idPattern(id).test(c.name)));
 record(
 	`requirement trace (${slice.require.length - missing.length}/${slice.require.length})`,
 	gate(missing.length === 0),
@@ -259,7 +374,7 @@ if (typeof slice.minLineCoverage === "number") {
 	let lf = 0;
 	let lh = 0;
 	const unloaded = [];
-	const sources = visibleFiles.filter((f) => slice.testPaths.some((p) => f.startsWith(`${p}/src/`)) && /\.[cm]?[jt]sx?$/.test(f) && !TEST_FILE.test(f));
+	const sources = visibleFiles.filter((f) => slice.testPaths.some((p) => f.startsWith(`${p}/src/`)) && /\.([cm]?[jt]sx?|py)$/.test(f) && !TEST_FILE.test(f));
 	for (const f of sources) {
 		const hit = lcovByFile.get(f);
 		if (hit) {
@@ -269,7 +384,8 @@ if (typeof slice.minLineCoverage === "number") {
 		}
 		// Never loaded by any test: count its code lines as uncovered (re-export-only files are exempt).
 		const code = fs.readFileSync(path.join(ROOT, f), "utf8").split(/\r?\n/).filter((l) => l.trim() && !/^\s*(\/\/|\/?\*|export\s+(type\s+)?\*|export\s+type\s*\{|[\]})];?\s*$)/.test(l));
-		const onlyReExports = code.every((l) => /^\s*(export\s+(type\s+)?\{|export\s+\*|import\s|[A-Za-z_$][\w$]*,?\s*$|\}\s*from)/.test(l));
+		// The re-export exemption is for TypeScript/JavaScript barrels only; Python files always count.
+		const onlyReExports = /\.[cm]?[jt]sx?$/.test(f) && code.every((l) => /^\s*(export\s+(type\s+)?\{|export\s+\*|import\s|[A-Za-z_$][\w$]*,?\s*$|\}\s*from)/.test(l));
 		if (onlyReExports) continue;
 		lf += code.length;
 		unloaded.push(f);
@@ -282,7 +398,7 @@ if (typeof slice.minLineCoverage === "number") {
 	);
 }
 
-if (slice.e2e || slice.a11y) record("e2e / a11y", "fail", "e2e and axe support are not implemented in the judge yet");
+if (slice.e2e || slice.a11y) record("e2e / a11y", gate(false), "e2e and axe support are not implemented in the judge yet");
 
 // ---------------------------------------------------------------- verdict
 const icon = { pass: "PASS", fail: "FAIL", pending: "PEND" };
