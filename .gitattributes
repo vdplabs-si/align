@@ -1,0 +1,8 @@
+# Normalize line endings (repo is developed on Windows + Linux CI).
+* text=auto eol=lf
+*.png  binary
+*.jpg  binary
+*.docx binary
+*.pdf  binary
+bun.lock linguist-generated=true
+docs/PRD.md linguist-generated=true

@@ -1,0 +1,19 @@
+{
+  "name": "align",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ALIGN: AI-first trusted resale with doorstep inspection before payment release (India Buildathon 2026 prototype).",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": ">=22",
+    "bun": ">=1.4.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "docs:prd": "node scripts/prd-to-md.mjs"
+  }
+}

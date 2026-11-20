@@ -1,0 +1,46 @@
+# --- JS / bun / npm ---
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.turbo/
+# bun.lock is the only committed lockfile (see AGENTS.md)
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+npm-debug.log*
+bun-debug.log*
+
+# --- Python (services/ai, uv) ---
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+
+# --- Env & secrets: never commit real values ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+service-account*.json
+
+# --- Testing artifacts ---
+playwright-report/
+test-results/
+
+# --- Editors / OS / tools ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+.claude/settings.local.json

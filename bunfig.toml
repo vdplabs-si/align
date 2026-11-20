@@ -1,0 +1,5 @@
+# bun is the primary package manager for ALIGN; npm is the supported fallback (see AGENTS.md).
+
+[install]
+# Pin exact versions on `bun add` (mirrors `save-exact=true` in .npmrc).
+exact = true
