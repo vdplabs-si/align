@@ -78,6 +78,22 @@ node node_modules/typescript/bin/tsc --version         # Version 7.0.2
 
 ## Run the pieces
 
+### End-to-end demo (two full trades)
+
+```bash
+# Terminal 1: the AI service (reads services/ai/.env)
+cd services/ai && uv run --env-file .env uvicorn --factory align_ai.app:build_from_env --port 8000
+
+# Terminal 2: the walkthrough (reads apps/web/.env.local)
+bun run demo
+```
+
+It runs two trades through the real domain, payment, doorstep and AI code. One is accepted at the door and the seller is
+paid; the other is handed back and refunded. It prints each step: negotiation with hidden limits, frozen agreement,
+signed top-up webhook, locked funds, check-in, buyer-only inspection token, AI comparison, refused agent acceptance,
+authorized payout or device-signed handback and refund. Storage is in memory and money is sandbox only; AlloyDB
+persistence comes with the Prisma step. Without the AI service running, the AI step is skipped and the rest still runs.
+
 ### Web app (`apps/web`)
 
 ```bash
