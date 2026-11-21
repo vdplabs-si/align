@@ -16,6 +16,16 @@
 	--color-border: #dde1ef;
 	--color-error: #b42318;
 	--color-warning-bg: #fff4e0;
+	--color-brand-navy-dark: #142250;
+	--color-verified-bg: #e6f4ef;
+	--color-verified-ink: #0f5e4a;
+	--color-error-bg: #fdecea;
+	--color-ai-bg: #f1edff;
+	--color-border-strong: #7d86a3;
+}
+
+body {
+	margin: 0;
 }
 
 html {

@@ -398,7 +398,58 @@ if (typeof slice.minLineCoverage === "number") {
 	);
 }
 
-if (slice.e2e || slice.a11y) record("e2e / a11y", gate(false), "e2e and axe support are not implemented in the judge yet");
+// ---------------------------------------------------------------- e2e and accessibility (Playwright + axe)
+// Runs apps/web's Playwright suite with fixed flags (JSON reporter, artifacts outside the workspace). The config
+// builds and starts the production app itself. e2e passes when every collected test passed and none was skipped;
+// a11y additionally needs at least one passing test in a spec that runs @axe-core/playwright.
+if (slice.e2e || slice.a11y) {
+	const PW = path.join(ROOT, "node_modules/@playwright/test/cli.js");
+	const WEB = path.join(ROOT, "apps/web");
+	const cfg = path.join(WEB, "playwright.config.ts");
+	if (!fs.existsSync(PW) || !fs.existsSync(cfg)) {
+		record("e2e / a11y", gate(false), "no Playwright install or apps/web/playwright.config.ts on this branch");
+	} else {
+		const report = path.join(OUT_DIR, `e2e-slice-${slice.id}.json`);
+		fs.rmSync(report, { force: true });
+		const out = run(
+			process.execPath,
+			[PW, "test", "-c", cfg, "--reporter=json", "--output", path.join(OUT_DIR, "e2e-artifacts"), "--retries=0", "--workers=1"],
+			WEB,
+			{ PLAYWRIGHT_JSON_OUTPUT_NAME: report, CI: "1" },
+		);
+		let parsed = null;
+		try {
+			parsed = JSON.parse(fs.readFileSync(report, "utf8"));
+		} catch {
+			parsed = null;
+		}
+		const tests = [];
+		const walk = (suite) => {
+			for (const spec of suite.specs ?? [])
+				for (const t of spec.tests ?? [])
+					tests.push({ file: posix(spec.file ?? suite.file ?? ""), title: spec.title, ok: spec.ok === true, status: t.status, results: t.results ?? [] });
+			for (const child of suite.suites ?? []) walk(child);
+		};
+		for (const suite of parsed?.suites ?? []) walk(suite);
+		const notOk = tests.filter((t) => !t.ok || t.status !== "expected" || t.results.length === 0);
+		const e2eOk = out.code === 0 && parsed !== null && tests.length > 0 && notOk.length === 0;
+		if (slice.e2e)
+			record(
+				"e2e (Playwright, production build)",
+				gate(e2eOk),
+				e2eOk ? `${tests.length} tests passed` : parsed === null ? tail(out.out, 12) : notOk.map((t) => `${t.status}: ${t.title}`).slice(0, 10).join("\n") || tail(out.out, 12),
+			);
+		if (slice.a11y) {
+			const e2eDir = path.join(WEB, "e2e");
+			const axeSpecs = fs.existsSync(e2eDir)
+				? fs.readdirSync(e2eDir).filter((f) => /\.e2e\.ts$/.test(f) && /from\s+["']@axe-core\/playwright["']/.test(fs.readFileSync(path.join(e2eDir, f), "utf8")))
+				: [];
+			const axeTests = tests.filter((t) => axeSpecs.some((f) => t.file.endsWith(f)));
+			const a11yOk = e2eOk && axeTests.length > 0 && axeTests.every((t) => t.ok);
+			record("a11y (axe WCAG 2.2 AA in a real browser)", gate(a11yOk), a11yOk ? `${axeTests.length} axe tests passed (${axeSpecs.join(", ")})` : axeSpecs.length === 0 ? "no spec imports @axe-core/playwright" : "axe tests missing or failing");
+		}
+	}
+}
 
 // ---------------------------------------------------------------- verdict
 const icon = { pass: "PASS", fail: "FAIL", pending: "PEND" };

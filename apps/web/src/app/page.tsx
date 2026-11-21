@@ -1,34 +1,74 @@
-export default function Home() {
+import Link from "next/link";
+import { buttonClass, Card } from "../components/ui";
+import { currentUser, HOME_FOR_ROLE } from "../server/session";
+
+export default async function Home() {
+	const user = await currentUser();
 	return (
-		<main className="mx-auto max-w-3xl px-4 py-10">
-			<h1 className="text-3xl font-semibold text-(--color-brand-navy)">
-				ALIGN
-			</h1>
-			<p className="mt-2 text-lg">
-				Understand the promise. Inspect before acceptance. Release only with
-				trust.
-			</p>
-			<section
-				aria-labelledby="how"
-				className="mt-8 rounded-lg border border-(--color-border) bg-(--color-surface) p-6"
-			>
-				<h2
-					id="how"
-					className="text-xl font-semibold text-(--color-brand-navy)"
-				>
-					How a protected trade works
-				</h2>
-				<ol className="mt-3 list-decimal space-y-1 pl-5">
-					<li>Agree on exactly what you are buying, with evidence.</li>
-					<li>
-						Your payment partner reserves the funds. The seller is not paid yet.
-					</li>
-					<li>Inspect the item while the delivery agent waits.</li>
-					<li>
-						Accept to release payment, or hand it straight back for a refund.
-					</li>
-				</ol>
+		<>
+			<section className="mb-8">
+				<h1 className="text-4xl font-extrabold text-(--color-brand-navy)">
+					ALIGN
+				</h1>
+				<p className="mt-2 text-xl">
+					Understand the promise. Inspect before acceptance. Release only with
+					trust.
+				</p>
+				<div className="mt-6 flex flex-wrap gap-3">
+					{user ? (
+						<Link
+							href={HOME_FOR_ROLE[user.role] ?? "/"}
+							className={buttonClass.primary}
+						>
+							Continue as {user.displayName}
+						</Link>
+					) : (
+						<Link href="/signin" className={buttonClass.primary}>
+							Try the sandbox
+						</Link>
+					)}
+					<Link href="/discover" className={buttonClass.secondary}>
+						Browse listings
+					</Link>
+				</div>
 			</section>
-		</main>
+			<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+				<Card title="How a protected trade works">
+					<ol className="list-decimal space-y-2 pl-5">
+						<li>
+							Agree on exactly what you are buying, with evidence. Both of you
+							approve the same frozen version.
+						</li>
+						<li>
+							The licensed payment partner reserves your funds. The seller is
+							not paid yet.
+						</li>
+						<li>
+							Inspect the item while the delivery agent waits at your door.
+						</li>
+						<li>
+							Accept to request the seller payout, or hand it straight back and
+							the refund follows.
+						</li>
+					</ol>
+				</Card>
+				<Card title="What AI does here">
+					<ul className="list-disc space-y-2 pl-5">
+						<li>
+							Explains listings and compares evidence against the promise. Every
+							AI output is labelled.
+						</li>
+						<li>
+							Never accepts an item, submits a return or moves money. You and a
+							human reviewer decide.
+						</li>
+						<li>
+							Low-confidence or unclear AI output is shown as unverified and
+							routed to a person.
+						</li>
+					</ul>
+				</Card>
+			</div>
+		</>
 	);
 }

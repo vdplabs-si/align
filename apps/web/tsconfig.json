@@ -7,5 +7,12 @@
 		"plugins": [{ "name": "next" }],
 		"paths": { "@/*": ["./src/*"] }
 	},
-	"include": ["next-env.d.ts", "next.config.ts", "src", "test"]
+	"include": [
+		"next-env.d.ts",
+		"next.config.ts",
+		"playwright.config.ts",
+		"src",
+		"test",
+		"e2e"
+	]
 }
