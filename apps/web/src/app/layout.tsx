@@ -59,10 +59,15 @@ export default async function RootLayout({
 					<p className="mx-auto max-w-6xl px-4 py-2 text-sm">
 						{mode.ok ? (
 							<>
-								<strong>Sandbox prototype.</strong> {mode.value.banner.replace("Sandbox prototype. ", "")}
+								<strong>Sandbox prototype.</strong>{" "}
+								{mode.value.banner.replace("Sandbox prototype. ", "")}
 							</>
 						) : (
-							<strong>Live mode is not available in this prototype ({mode.error.replaceAll("_", " ")}). Money and courier actions are off.</strong>
+							<strong>
+								Live mode is not available in this prototype (
+								{mode.error.replaceAll("_", " ")}). Money and courier actions
+								are off.
+							</strong>
 						)}
 					</p>
 				</div>

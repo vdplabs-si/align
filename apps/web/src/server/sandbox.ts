@@ -37,6 +37,7 @@ import {
 	newDeviceKeyPair,
 	signCustodyEvent,
 } from "../lib/doorstep/signatures";
+import { releaseMode } from "../lib/flags";
 import {
 	acceptSuggestion,
 	aiSuggest,
@@ -69,7 +70,6 @@ import {
 	TradeService,
 } from "../lib/trade/trade-service";
 import { type ServerEnv, serverEnv } from "./env";
-import { releaseMode } from "../lib/flags";
 
 export type FieldSource = "Seller-declared" | "AI-inferred";
 
