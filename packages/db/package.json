@@ -1,0 +1,28 @@
+{
+	"name": "@align/db",
+	"version": "0.1.0",
+	"private": true,
+	"description": "ALIGN data contract and AlloyDB client (Prisma 8 RC, pgvector). Schema-driven: no hand-written SQL.",
+	"type": "module",
+	"exports": {
+		".": "./src/prisma/db.ts"
+	},
+	"scripts": {
+		"emit": "prisma contract emit",
+		"plan": "prisma migration plan",
+		"check": "prisma migration check",
+		"status": "prisma migration status",
+		"migrate": "prisma db migrate",
+		"verify": "prisma db verify",
+		"typecheck": "tsc --noEmit -p tsconfig.json"
+	},
+	"dependencies": {
+		"@prisma/orm-extension-pgvector": "8.0.0-rc.24",
+		"@prisma/orm-postgres": "8.0.0-rc.24",
+		"dotenv": "18.0.10"
+	},
+	"devDependencies": {
+		"@prisma/cli-engine": "0.10.0",
+		"prisma": "8.0.0-rc.34"
+	}
+}

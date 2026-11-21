@@ -1,26 +1,33 @@
 {
-  "name": "align",
-  "version": "0.1.0",
-  "private": true,
-  "description": "ALIGN: AI-first trusted resale with doorstep inspection before payment release (India Buildathon 2026 prototype).",
-  "type": "module",
-  "packageManager": "bun@1.4.4",
-  "engines": {
-    "node": ">=22",
-    "bun": ">=1.4.0"
-  },
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
-  "scripts": {
-    "docs:prd": "node scripts/prd-to-md.mjs",
-    "verify": "node scripts/verify.mjs",
-    "demo": "cd apps/web && bun src/demo/trade-walkthrough.ts"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "2.6.8",
-    "@types/bun": "1.4.5",
-    "typescript": "7.0.2"
-  }
+	"name": "align",
+	"version": "0.1.0",
+	"private": true,
+	"description": "ALIGN: AI-first trusted resale with doorstep inspection before payment release (India Buildathon 2026 prototype).",
+	"type": "module",
+	"packageManager": "bun@1.4.4",
+	"engines": {
+		"node": ">=22",
+		"bun": ">=1.4.0"
+	},
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"scripts": {
+		"docs:prd": "node scripts/prd-to-md.mjs",
+		"verify": "node scripts/verify.mjs",
+		"demo": "cd apps/web && bun src/demo/trade-walkthrough.ts",
+		"e2e": "cd apps/web && playwright test",
+		"db:emit": "cd packages/db && prisma contract emit",
+		"db:plan": "cd packages/db && prisma migration plan",
+		"db:check": "cd packages/db && prisma migration check",
+		"db:status": "cd packages/db && prisma migration status",
+		"db:migrate": "cd packages/db && prisma db migrate",
+		"db:verify": "cd packages/db && prisma db verify"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.8",
+		"@types/bun": "1.4.5",
+		"typescript": "7.0.2"
+	}
 }

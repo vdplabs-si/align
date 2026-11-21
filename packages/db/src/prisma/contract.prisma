@@ -1,0 +1,417 @@
+// use prisma-8
+// ALIGN data contract for AlloyDB for PostgreSQL (PRD §12, AGENTS.md "Database").
+//
+// - Money is integer paise (int8 read as a JS number). Amounts are never client-supplied.
+// - Every row the state machine writes has a `version` column: writes are compare-and-swap.
+// - Private limits live in their own tables with no back-reference from Listing or Trade,
+//   so no listing or trade read, include or join can carry them (FR-04, AT-03).
+// - The webhook inbox has a unique event id and the payload hash (dedupe, AT-15).
+// - Settlement requests are unique per (order, kind) and per idempotency key (D-03).
+// - AI advice is recorded for traceability (FR-18) but never changes an order (D-06).
+// - Listing versions carry a pgvector embedding for semantic search, written by apps/web.
+
+enum Role {
+  @@type("pg/text@1")
+  buyer       = "buyer"
+  seller      = "seller"
+  agent       = "agent"
+  reviewer    = "reviewer"
+  payment_ops = "payment_ops"
+}
+
+enum Party {
+  @@type("pg/text@1")
+  buyer  = "buyer"
+  seller = "seller"
+}
+
+enum NegotiationStatus {
+  @@type("pg/text@1")
+  OPEN     = "OPEN"
+  AGREED   = "AGREED"
+  DECLINED = "DECLINED"
+}
+
+enum AgreementStatus {
+  @@type("pg/text@1")
+  PENDING = "PENDING"
+  AGREED  = "AGREED"
+}
+
+enum OrderStatus {
+  @@type("pg/text@1")
+  FUNDS_LOCKED                = "FUNDS_LOCKED"
+  DISPATCH_PENDING            = "DISPATCH_PENDING"
+  IN_TRANSIT                  = "IN_TRANSIT"
+  AGENT_ARRIVED               = "AGENT_ARRIVED"
+  INSPECTION_IN_PROGRESS      = "INSPECTION_IN_PROGRESS"
+  BUYER_ACCEPTED              = "BUYER_ACCEPTED"
+  PAYOUT_PENDING              = "PAYOUT_PENDING"
+  SELLER_PAID                 = "SELLER_PAID"
+  CLOSED_ACCEPTED             = "CLOSED_ACCEPTED"
+  BUYER_REJECTED              = "BUYER_REJECTED"
+  RETURN_HANDOFF_PENDING      = "RETURN_HANDOFF_PENDING"
+  RETURN_IN_AGENT_CUSTODY     = "RETURN_IN_AGENT_CUSTODY"
+  RETURN_IN_TRANSIT           = "RETURN_IN_TRANSIT"
+  REFUND_PENDING              = "REFUND_PENDING"
+  REFUNDED                    = "REFUNDED"
+  CLOSED_RETURNED             = "CLOSED_RETURNED"
+  COURIER_UNAVAILABLE         = "COURIER_UNAVAILABLE"
+  MISROUTED                   = "MISROUTED"
+  DELIVERY_FAILED             = "DELIVERY_FAILED"
+  AGENT_NO_SHOW               = "AGENT_NO_SHOW"
+  INSPECTION_INTERRUPTED      = "INSPECTION_INTERRUPTED"
+  ACCEPTANCE_EVIDENCE_INVALID = "ACCEPTANCE_EVIDENCE_INVALID"
+  RETURN_EXCEPTION            = "RETURN_EXCEPTION"
+  LOST_IN_RETURN              = "LOST_IN_RETURN"
+  PAYOUT_EXCEPTION            = "PAYOUT_EXCEPTION"
+  REFUND_EXCEPTION            = "REFUND_EXCEPTION"
+  HUMAN_REVIEW_REQUIRED       = "HUMAN_REVIEW_REQUIRED"
+  RECONCILIATION_REQUIRED     = "RECONCILIATION_REQUIRED"
+  CANCELLED_BEFORE_DISPATCH   = "CANCELLED_BEFORE_DISPATCH"
+}
+
+enum AllocationStatus {
+  @@type("pg/text@1")
+  LOCKED                  = "LOCKED"
+  PAYOUT_PENDING          = "PAYOUT_PENDING"
+  SELLER_PAID             = "SELLER_PAID"
+  PAYOUT_EXCEPTION        = "PAYOUT_EXCEPTION"
+  REFUND_PENDING          = "REFUND_PENDING"
+  REFUNDED                = "REFUNDED"
+  REFUND_EXCEPTION        = "REFUND_EXCEPTION"
+  RECONCILIATION_REQUIRED = "RECONCILIATION_REQUIRED"
+}
+
+enum SettlementKind {
+  @@type("pg/text@1")
+  PAYOUT = "PAYOUT"
+  REFUND = "REFUND"
+}
+
+enum CaseKind {
+  @@type("pg/text@1")
+  dispute        = "dispute"
+  reconciliation = "reconciliation"
+}
+
+enum CaseStatus {
+  @@type("pg/text@1")
+  OPEN     = "OPEN"
+  ASSIGNED = "ASSIGNED"
+  RESOLVED = "RESOLVED"
+}
+
+enum CaseEntryKind {
+  @@type("pg/text@1")
+  note      = "note"
+  statement = "statement"
+}
+
+/// A person, by identity-provider subject. Authorization reads the role from here, never from a token.
+model AppUser {
+  id          String             @id
+  role        Role
+  displayName String
+  createdAt   temporal.CreatedAt
+  listings    Listing[]
+  @@map("app_user")
+}
+
+model Listing {
+  id             String             @id
+  sellerId       String
+  seller         AppUser            @relation(fields: [sellerId], references: [id])
+  currentVersion Int
+  pricePaise     BigInt(as: number)
+  city           String
+  createdAt      temporal.CreatedAt
+  versions       ListingVersion[]
+  trades         Trade[]
+  @@index([sellerId])
+  @@map("listing")
+}
+
+/// An immutable published version: edits create a new row (FR-02).
+model ListingVersion {
+  id          Uuid                              @id @onCreate(uuid(7))
+  listingId   String
+  listing     Listing                           @relation(fields: [listingId], references: [id])
+  version     Int
+  title       String
+  condition   String
+  accessories String[]
+  photoRefs   String[]
+  hash        String(storage: char, length: 64)
+  /// Where each field came from: Seller-declared or AI-inferred, plus any corrected AI suggestion.
+  sources     Json
+  /// Semantic-search embedding of the published text (written by apps/web, never by the AI service).
+  embedding   pgvector.Vector(length: 768)?
+  publishedAt temporal.CreatedAt
+  @@unique([listingId, version])
+  @@map("listing_version")
+}
+
+/// The seller's private floor. No back-reference from Listing: listing reads cannot include it.
+model ListingPrivate {
+  listingId        String             @id
+  listing          Listing            @relation(fields: [listingId], references: [id])
+  sellerFloorPaise BigInt(as: number)
+  @@map("listing_private")
+}
+
+model Trade {
+  id                String              @id
+  listingId         String
+  listing           Listing             @relation(fields: [listingId], references: [id])
+  buyerId           String
+  sellerId          String
+  status            NegotiationStatus
+  listingPricePaise BigInt(as: number)
+  agreedPricePaise  BigInt(as: number)?
+  version           Int
+  createdAt         temporal.CreatedAt
+  updatedAt         temporal.UpdatedAt
+  offers            Offer[]
+  agreements        Agreement[]
+  @@index([buyerId])
+  @@index([sellerId])
+  @@map("trade")
+}
+
+/// One party's private limit for one trade; only that party's own view reads it.
+model TradePrivateLimit {
+  tradeId    String
+  trade      Trade              @relation(fields: [tradeId], references: [id])
+  party      Party
+  limitPaise BigInt(as: number)
+  @@id([tradeId, party])
+  @@map("trade_private_limit")
+}
+
+model Offer {
+  id          Uuid               @id @onCreate(uuid(7))
+  tradeId     String
+  trade       Trade              @relation(fields: [tradeId], references: [id])
+  round       Int
+  party       Party
+  amountPaise BigInt(as: number)
+  createdAt   temporal.CreatedAt
+  @@unique([tradeId, round])
+  @@map("offer")
+}
+
+/// The frozen item promise. A party approves one exact hash; a revision is a new version (FR-05).
+model Agreement {
+  id                 Uuid                               @id @onCreate(uuid(7))
+  tradeId            String
+  trade              Trade                              @relation(fields: [tradeId], references: [id])
+  version            Int
+  hash               String(storage: char, length: 64)
+  terms              Json
+  status             AgreementStatus
+  buyerApprovedHash  String(storage: char, length: 64)?
+  sellerApprovedHash String(storage: char, length: 64)?
+  createdAt          temporal.CreatedAt
+  @@unique([tradeId, version])
+  @@map("agreement")
+}
+
+model Order {
+  id                        String                            @id
+  tradeId                   String                            @unique
+  buyerId                   String
+  sellerId                  String
+  agreementHash             String(storage: char, length: 64)
+  doorstepRejectionEligible Boolean
+  deliveryCity              String
+  lockedPaise               BigInt(as: number)
+  status                    OrderStatus
+  /// Compare-and-swap version (PRD §12.3).
+  version                   Int
+  shipment                  Json?
+  inspection                Json?
+  decision                  Json?
+  handback                  Json?
+  createdAt                 temporal.CreatedAt
+  updatedAt                 temporal.UpdatedAt
+  timeline                  OrderTimelineEntry[]
+  @@index([buyerId])
+  @@index([sellerId])
+  @@index([status])
+  @@map("order")
+}
+
+/// One row per committed order version: the timeline shows only states the state machine wrote (FR-19).
+model OrderTimelineEntry {
+  id      Uuid               @id @onCreate(uuid(7))
+  orderId String
+  order   Order              @relation(fields: [orderId], references: [id])
+  version Int
+  status  OrderStatus
+  at      temporal.CreatedAt
+  @@unique([orderId, version])
+  @@map("order_timeline_entry")
+}
+
+/// Doorstep secrets: the hash of the buyer's check-in code and the parcel id. The code itself is never stored.
+model OrderDoorstep {
+  orderId         String                            @id
+  order           Order                             @relation(fields: [orderId], references: [id])
+  checkInCodeHash String(storage: char, length: 64)
+  parcelId        String?
+  @@map("order_doorstep")
+}
+
+/// Registered agent devices; offline custody events count only with a valid signature from one (FR-15).
+model AgentDevice {
+  agentId      String
+  deviceId     String
+  publicKeyJwk Json
+  registeredAt temporal.CreatedAt
+  revokedAt    DateTime?
+  @@id([agentId, deviceId])
+  @@map("agent_device")
+}
+
+/// The wallet mirror. The licensed partner is authoritative; this is an auditable copy (D-02).
+model Wallet {
+  id                 String             @id
+  ownerId            String             @unique
+  version            Int
+  availablePaise     BigInt(as: number)
+  creditedTotalPaise BigInt(as: number)
+  /// Pending, reconciling and closed top-up references.
+  topups             Json
+  updatedAt          temporal.UpdatedAt
+  allocations        WalletAllocation[]
+  @@map("wallet")
+}
+
+model WalletAllocation {
+  walletId             String
+  wallet               Wallet             @relation(fields: [walletId], references: [id])
+  orderId              String             @unique
+  lockedPaise          BigInt(as: number)
+  status               AllocationStatus
+  payoutRequested      Boolean
+  refundRequested      Boolean
+  sellerPaidPaise      BigInt(as: number)
+  refundConfirmedPaise BigInt(as: number)
+  @@id([walletId, orderId])
+  @@map("wallet_allocation")
+}
+
+/// Webhook inbox: a provider event id is applied at most once; a reused id with another payload is a conflict.
+model ProviderEvent {
+  eventId     String                            @id
+  payloadHash String(storage: char, length: 64)
+  type        String
+  reference   String
+  receivedAt  temporal.CreatedAt
+  appliedAt   DateTime?
+  @@map("provider_event")
+}
+
+model ReconciliationItem {
+  id            Uuid                @id @onCreate(uuid(7))
+  walletId      String
+  orderId       String?
+  reason        String
+  eventId       String
+  expectedPaise BigInt(as: number)?
+  actualPaise   BigInt(as: number)?
+  createdAt     temporal.CreatedAt
+  resolvedAt    DateTime?
+  @@index([orderId])
+  @@map("reconciliation_item")
+}
+
+/// One outbound payout or refund request per order and kind, with its idempotency key.
+model Settlement {
+  orderId        String
+  kind           SettlementKind
+  amountPaise    BigInt(as: number)
+  idempotencyKey String             @unique
+  requestedAt    temporal.CreatedAt
+  providerRef    String?
+  confirmedAt    DateTime?
+  stale          Boolean            @default(false)
+  @@id([orderId, kind])
+  @@map("settlement")
+}
+
+model ReviewCase {
+  id         String             @id
+  orderId    String
+  kind       CaseKind
+  reason     String
+  openedBy   String
+  status     CaseStatus
+  buyerId    String
+  sellerId   String
+  assigneeId String?
+  assignedAt DateTime?
+  resolution Json?
+  version    Int
+  openedAt   temporal.CreatedAt
+  entries    CaseEntry[]
+  @@index([orderId])
+  @@index([status])
+  @@map("review_case")
+}
+
+/// Reviewer notes (reviewers only) and party statements (parties and reviewers).
+model CaseEntry {
+  id     Uuid               @id @onCreate(uuid(7))
+  caseId String
+  case   ReviewCase         @relation(fields: [caseId], references: [id])
+  kind   CaseEntryKind
+  by     String
+  text   String
+  at     temporal.CreatedAt
+  @@index([caseId])
+  @@map("case_entry")
+}
+
+/// Append-only audit trail: ids, action, outcome and scalar details. No secrets or private limits (FR-01).
+model AuditEntry {
+  id        BigInt             @id @default(autoincrement())
+  at        temporal.CreatedAt
+  actorKind String
+  actorId   String?
+  actorRole String?
+  action    String
+  target    String
+  allowed   Boolean
+  reason    String?
+  detail    Json?
+  @@index([target])
+  @@map("audit_entry")
+}
+
+model OpsAlert {
+  id      BigInt             @id @default(autoincrement())
+  at      temporal.CreatedAt
+  kind    String
+  orderId String?
+  reason  String
+  @@index([orderId])
+  @@map("ops_alert")
+}
+
+/// Traceable AI advice (FR-18): role, versions, outcome and evidence ids. Never the input data or free text.
+model AiAdviceRecord {
+  id               Uuid               @id @onCreate(uuid(7))
+  role             String
+  agreementVersion String
+  modelId          String
+  promptVersion    String
+  status           String
+  reasons          String[]
+  evidenceRefs     String[]
+  orderId          String?
+  createdAt        temporal.CreatedAt
+  @@index([orderId])
+  @@map("ai_advice_record")
+}
